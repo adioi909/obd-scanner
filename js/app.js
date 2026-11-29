@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.3';
+  var APP_VERSION = 'v1.7.4';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -559,10 +559,21 @@
   }
   window.__buildCsv = buildCsv; window.__csvPids = csvPids; window.__livePids = livePids; // for tests
 
+  function csvFileName(meta) {
+    var profile = String((meta && (meta.profile || meta.name)) || 'session').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'session';
+    var d = new Date();
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    var ms = String(d.getMilliseconds());
+    while (ms.length < 3) ms = '0' + ms;
+    // Time first: Android Downloads cuts off the end of a long name, and the old name reused the session clock so a second save replaced the file.
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + ms + '_' + profile + '.csv';
+  }
+  window.__csvFileName = csvFileName;
+
   async function exportCsv(sid, share) {
     var sd = await sessionData(sid);
     var csv = buildCsv(sd.meta, sd.rows, settings.units);
-    var fname = sd.meta.name.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '.csv';
+    var fname = csvFileName(sd.meta);
     var blob = new Blob([csv], { type: 'text/csv' });
     if (share && navigator.canShare) {
       var file = new File([blob], fname, { type: 'text/csv' });
@@ -590,8 +601,9 @@
       var s = d[key];
       return '<div class="card"><h2>' + title + '</h2>' + (s.error ? '<div class="empty">Not available: ' + esc(s.error) + '</div>' :
         s.codes.length ? s.codes.map(function (c) {
-          return '<div class="dtc"><div><div class="code">' + c + '</div><div class="desc">' + esc(DTC.describe(c) || 'No generic description') + '</div></div>' +
-            '<a target="_blank" rel="noopener" href="https://www.google.com/search?q=' + encodeURIComponent(c + veh) + '">Look up ↗</a></div>';
+          var meaning = DTC.describe(c);
+          return '<div class="dtc"><div class="dtc-main"><div class="code">' + esc(c) + '</div><div class="desc">' + esc(meaning ? c + ' · ' + meaning : c) + '</div></div>' +
+            '<a target="_blank" rel="noopener" href="https://www.google.com/search?q=' + encodeURIComponent(c + ' OBD' + veh) + '">Look up ↗</a></div>';
         }).join('') : '<div class="empty">None</div>') + (note ? '<p class="hint">' + note + '</p>' : '') + '</div>';
     };
     $('#dtc-lists').innerHTML = section('Stored (mode 03)', 'stored') + section('Pending (mode 07)', 'pending', 'Pending = failed once this drive cycle, not yet confirmed.') + section('Permanent (mode 0A)', 'permanent', 'Permanent codes cannot be cleared with a scan tool; they self-clear after the monitor passes.');

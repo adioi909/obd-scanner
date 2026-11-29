@@ -1,4 +1,4 @@
-# OBD Scanner (v1.7.3)
+# OBD Scanner (v1.7.4)
 
 A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and talks to a
 **Bluetooth LE ELM327-style dongle** over Web Bluetooth. Plain HTML/JS/CSS with no build step, installable as a PWA.
@@ -6,6 +6,11 @@ A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and t
 **User manual and tips:** see [MANUAL.md](MANUAL.md) in this repo, or open **Help** in the app header
 (https://adioi909.github.io/obd-scanner/manual.html). The manual covers every tab, what the app can and cannot change
 on the vehicle (Clear codes is Mode 04; a Lab Mode 08 test can also start an on-board test after you confirm it; neither has an undo), diagnosis tips, Bluetooth troubleshooting, and a reference for the 2013 Mitsubishi test car.
+
+## v1.7.4 Saved logs and code numbers
+
+- Each CSV download gets its own name, with the date and time first (`20261128_231145482_Quick_look.csv`), so a second save does not replace the file already in Downloads. The phone cuts off the end of a long name; the unique part stays visible.
+- Stored, pending, and permanent codes show the SAE number (P0420) on its own line. A padded CAN reply is no longer shifted into a different description. On a CAN car the count byte is trusted.
 
 ## v1.7.3 Lab, after the CVT probe
 The probe on the car (headers on, no receive filter) showed only 7E8. 7E1 answered neither `0100` nor any service 21 temperature request. `7E0 211A` did answer, so physical addressing works. v1.7.3 does not invent a CVT temperature.
