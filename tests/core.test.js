@@ -116,6 +116,16 @@ test('DTC decoding', () => {
   assert.deepEqual(DTC.parseDtcResponse('NO DATA', 3), []);
   assert.equal(DTC.describe('P0420'), 'Catalyst efficiency below threshold (Bank 1)');
   assert.equal(DTC.describe('P1234'), 'Manufacturer-specific code');
+  // Count byte plus 00 padding used to shift P0420 into a different name.
+  assert.deepEqual(DTC.parseDtcResponse('43 01 04 20 00', 3), ['P0420']);
+  assert.deepEqual(DTC.parseDtcResponse('43 01 04 20 00 00 00', 3), ['P0420']);
+  assert.deepEqual(DTC.parseDtcResponse('43 02 04 20 01 33 00', 3), ['P0420', 'P0133']);
+  assert.deepEqual(DTC.parseDtcResponse('43 01 03 01 00 00 00', 3), ['P0301']);
+  assert.deepEqual(DTC.parseDtcResponse('43 01 03 00 00 00 00', 3, { can: true }), ['P0300']);
+  assert.deepEqual(DTC.parseDtcResponse('43 01 12 34 00 00 00', 3), ['P1234']);
+  // A plain legacy P0133 must stay P0133, not become P3300.
+  assert.deepEqual(DTC.parseDtcResponse('43 01 33 00 00 00 00', 3), ['P0133']);
+  assert.deepEqual(DTC.parseDtcResponse('P0420\r', 3), ['P0420']);
   assert.deepEqual(DTC.parseMonitorStatus([0x82, 0x07, 0x65, 0x00]), { mil: true, count: 2, compressionIgnition: false });
 });
 

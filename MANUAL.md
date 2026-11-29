@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.7.3**  
+**Version 1.7.4**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -727,5 +727,5 @@ The CVT probe on this 2013 Lancer, engine around 170 °F, is decisive. With head
 - **Revert dongle** restores the snapshot taken before the last Lab action (header, filter, timeout, flow control). **Full re-init** sends `ATZ`. Neither one undeletes codes or undoes a test that already ran. Mode 10, 11, 27 and 2E stay in the Console, behind confirm, because this clone cannot read the old value back.
 - Live CVT requests now wait about 3.2 s, past this clone's 2.1–2.8 s NO DATA. If a command still times out, the late prompt is drained before the next command.
 
-*OBD Scanner v1.7.3. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
+*OBD Scanner v1.7.4. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
 

@@ -313,7 +313,7 @@
       try { r = await this.cmd(modes[i][0], 6000); } catch (e) { out[modes[i][1]] = { error: e.message, codes: [] }; continue; }
       var err = ELM.detectError(r, modes[i][0]);
       if (err && err !== 'NO DATA') out[modes[i][1]] = { error: err, codes: [] };
-      else out[modes[i][1]] = { codes: err ? [] : DTC.parseDtcResponse(r, parseInt(modes[i][0], 16)) };
+      else out[modes[i][1]] = { codes: err ? [] : DTC.parseDtcResponse(r, parseInt(modes[i][0], 16), { can: !!this.isCan }) };
     }
     return out;
   };

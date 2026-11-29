@@ -13,24 +13,73 @@
     return letter + d1 + rest;
   }
 
+  function pairsFrom(data) {
+    var codes = [];
+    for (var i = 0; i + 1 < data.length; i += 2) {
+      var c = decodeDtc(data[i], data[i + 1]);
+      if (c && codes.indexOf(c) < 0) codes.push(c);
+    }
+    return codes;
+  }
+
+  function knownCount(codes) {
+    var n = 0;
+    for (var i = 0; i < codes.length; i++) if (DESCRIPTIONS[codes[i]]) n++;
+    return n;
+  }
+
+  /**
+   * CAN frames are a count byte plus pairs, sometimes padded with 00 so the
+   * length looks even. Reading that as legacy pairs shifts every code
+   * (P0420 shows up as a MAF / fuel-trim name). A real legacy line is six
+   * pair-bytes, and a single legacy code is XX YY 00 00 00 00.
+   * forceCan: this car is on ISO 15765, so the count byte is real.
+   */
+  function dtcPayload(data, forceCan) {
+    if (!data.length) return data;
+    if (data.length % 2 === 1) return data.slice(1);
+    var count = data[0];
+    var can = null;
+    if (count <= 16 && data.length >= 1 + count * 2) {
+      var pad = data.slice(1 + count * 2);
+      var padOk = true;
+      for (var i = 0; i < pad.length; i++) if (pad[i] !== 0) padOk = false;
+      if (padOk) can = data.slice(1, 1 + count * 2);
+    }
+    if (!can) return data;
+    if (forceCan || data.length !== 6 || count >= 2) return can;
+    // 01 XX YY 00 00 00 with YY != 0 is CAN padding, not two legacy codes.
+    if (count === 1 && data[2] !== 0) return can;
+    return knownCount(pairsFrom(can)) > knownCount(pairsFrom(data)) ? can : data;
+  }
+
+  function textCodes(raw) {
+    var found = [];
+    String(raw || '').toUpperCase().split(/[\r\n]+/).forEach(function (line) {
+      var hits = line.match(/\b[PCBU][0-3][0-9A-F]{3}\b/g);
+      if (!hits) return;
+      hits.forEach(function (c) { if (found.indexOf(c) < 0) found.push(c); });
+    });
+    return found;
+  }
+
   /**
    * Parse DTC response. mode = 0x03, 0x07 or 0x0A (request mode).
    * CAN responses: [4x, count, A1, B1, A2, B2 ...] -> odd length.
    * Legacy (J1850/ISO9141/KWP): one line per 3 DTCs: [4x, A1,B1,A2,B2,A3,B3] padded with 00 -> even length.
    */
-  function parseDtcResponse(raw, mode) {
+  function parseDtcResponse(raw, mode, opts) {
     var resp = mode + 0x40;
+    var forceCan = !!(opts && opts.can);
     var msgs = ELM.parseResponse(raw);
     var codes = [];
     msgs.forEach(function (m) {
       if (m[0] !== resp) return;
-      var data = m.slice(1);
-      if (data.length % 2 === 1) data = data.slice(1); // CAN count byte
-      for (var i = 0; i + 1 < data.length; i += 2) {
-        var c = decodeDtc(data[i], data[i + 1]);
-        if (c && codes.indexOf(c) < 0) codes.push(c);
-      }
+      pairsFrom(dtcPayload(m.slice(1), forceCan)).forEach(function (c) {
+        if (codes.indexOf(c) < 0) codes.push(c);
+      });
     });
+    textCodes(raw).forEach(function (c) { if (codes.indexOf(c) < 0) codes.push(c); });
     return codes;
   }
 
