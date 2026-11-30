@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
   var ELM = (typeof module !== 'undefined' && module.exports) ? require('./elm.js') : root.ELM;
+  var NAMES = (typeof module !== 'undefined' && module.exports) ? require('./dtc-names.js') : (root.DTC_NAMES || {});
   var LETTERS = ['P', 'C', 'B', 'U'];
 
   /** Two bytes -> "P0133". Returns null for 0000 padding. */
@@ -134,7 +135,11 @@
     U0121: 'Lost communication with ABS', U0140: 'Lost communication with BCM', U0155: 'Lost communication with cluster'
   };
 
-  function describe(code) { return DESCRIPTIONS[code] || (/^P1|^P3[0-3]|^[BCU][12]/.test(code) ? 'Manufacturer-specific code' : ''); }
+  function describe(code) {
+    if (DESCRIPTIONS[code]) return DESCRIPTIONS[code];
+    if (NAMES[code]) return NAMES[code];
+    return (/^P1|^P3[0-3]|^[BCU][12]/.test(code) ? 'Manufacturer-specific code' : '');
+  }
 
   var api = { decodeDtc: decodeDtc, parseDtcResponse: parseDtcResponse, parseMonitorStatus: parseMonitorStatus, describe: describe, DESCRIPTIONS: DESCRIPTIONS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DTC = api;
