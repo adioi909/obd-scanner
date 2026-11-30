@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.5';
+  var APP_VERSION = 'v1.7.6';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -602,12 +602,16 @@
       return '<div class="card"><h2>' + title + '</h2>' + (s.error ? '<div class="empty">Not available: ' + esc(s.error) + '</div>' :
         s.codes.length ? s.codes.map(function (c) {
           var meaning = DTC.describe(c);
-          var faultName = meaning && meaning !== 'Manufacturer-specific code' ? meaning : (meaning || 'No published fault name for this code');
-          return '<div class="dtc"><div class="dtc-main"><div class="code">' + esc(c) + '</div><div class="desc">' + esc(faultName) + '</div></div>' +
-            '<a target="_blank" rel="noopener" href="https://www.google.com/search?q=' + encodeURIComponent(c + ' OBD' + veh) + '">Look up ↗</a></div>';
+          var faultName = meaning && meaning !== 'Manufacturer-specific code' ? meaning : '';
+          var plain = DTC.meaning ? DTC.meaning(c) : '';
+          if (!faultName && !plain) plain = 'No standard description for this code. Tap Look up to see what it means.';
+          return '<div class="dtc"><div class="dtc-main"><div class="code">' + esc(c) + '</div>' +
+            (faultName ? '<div class="desc">' + esc(faultName) + '</div>' : '') +
+            (plain ? '<div class="mean">' + esc(plain) + '</div>' : '') +
+            '</div><a target="_blank" rel="noopener" href="https://www.google.com/search?q=' + encodeURIComponent(c + ' OBD what does this code mean' + veh) + '">Look up ↗</a></div>';
         }).join('') : '<div class="empty">None</div>') + (note ? '<p class="hint">' + note + '</p>' : '') + '</div>';
     };
-    $('#dtc-lists').innerHTML = section('Stored (mode 03)', 'stored') + section('Pending (mode 07)', 'pending', 'Pending = failed once this drive cycle, not yet confirmed.') + section('Permanent (mode 0A)', 'permanent', 'Permanent codes cannot be cleared with a scan tool; they self-clear after the monitor passes.');
+    $('#dtc-lists').innerHTML = section('Stored codes', 'stored', 'Confirmed faults. These usually turn the check-engine light on.') + section('Pending codes', 'pending', 'Failed once this drive, not confirmed yet. Do not replace a part on a pending code alone.') + section('Permanent codes', 'permanent', 'These stay until the car itself sees the test pass. A scan tool cannot delete them.');
     if (resume) startLive();
   };
 
@@ -634,7 +638,9 @@
         '<p class="hint">A freeze frame is a snapshot of sensor values at the moment a code is <b>confirmed and stored</b> (mode 03). Pending codes (mode 07) usually do not have one. Scroll here if you just tapped Freeze frame — the result is in this card, under the code lists.</p>';
       toast('No freeze frame stored (normal when there are only pending codes)', 5000);
     } else {
-      el.innerHTML = '<h2>Freeze frame · ' + esc(ff.dtc) + '</h2><p class="desc">' + esc(DTC.describe(ff.dtc) || 'No published fault name for this code') + '</p><table class="ff">' + Object.keys(ff.values).map(function (pid) {
+      el.innerHTML = '<h2>Freeze frame · ' + esc(ff.dtc) + '</h2><p class="desc">' + esc(DTC.describe(ff.dtc) || 'No published fault name for this code') + '</p>' +
+        (DTC.meaning && DTC.meaning(ff.dtc) ? '<p class="mean">' + esc(DTC.meaning(ff.dtc)) + '</p>' : '') +
+        '<table class="ff">' + Object.keys(ff.values).map(function (pid) {
         var d = PIDS.get(pid); var disp = PIDS.toDisplay(pid, ff.values[pid], settings.units);
         return '<tr><td>' + esc(d.name) + '</td><td>' + PIDS.format(disp.value, disp.unit) + ' ' + esc(disp.unit) + '</td></tr>';
       }).join('') + '</table>';

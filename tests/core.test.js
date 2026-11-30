@@ -116,6 +116,10 @@ test('DTC decoding', () => {
   assert.deepEqual(DTC.parseDtcResponse('NO DATA', 3), []);
   assert.equal(DTC.describe('P0420'), 'Catalyst efficiency below threshold (Bank 1)');
   assert.equal(DTC.describe('P1234'), 'Manufacturer-specific code');
+  assert.match(DTC.meaning('P0420'), /catalytic converter on bank 1/i);
+  assert.match(DTC.meaning('P0420'), /do not replace the converter/i);
+  assert.match(DTC.meaning('P1234'), /vehicle maker/);
+  assert.equal(DTC.meaning('P0102'), '');
   assert.equal(DTC.describe('P0001'), 'Fuel Volume Regulator A Control Circuit/Open');
   assert.equal(DTC.describe('P1103'), 'Turbocharger Wastegate Actuator');
   assert.equal(DTC.describe('U0001'), 'High speed CAN bus');
