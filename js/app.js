@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.4';
+  var APP_VERSION = 'v1.7.5';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -602,7 +602,8 @@
       return '<div class="card"><h2>' + title + '</h2>' + (s.error ? '<div class="empty">Not available: ' + esc(s.error) + '</div>' :
         s.codes.length ? s.codes.map(function (c) {
           var meaning = DTC.describe(c);
-          return '<div class="dtc"><div class="dtc-main"><div class="code">' + esc(c) + '</div><div class="desc">' + esc(meaning ? c + ' · ' + meaning : c) + '</div></div>' +
+          var faultName = meaning && meaning !== 'Manufacturer-specific code' ? meaning : (meaning || 'No published fault name for this code');
+          return '<div class="dtc"><div class="dtc-main"><div class="code">' + esc(c) + '</div><div class="desc">' + esc(faultName) + '</div></div>' +
             '<a target="_blank" rel="noopener" href="https://www.google.com/search?q=' + encodeURIComponent(c + ' OBD' + veh) + '">Look up ↗</a></div>';
         }).join('') : '<div class="empty">None</div>') + (note ? '<p class="hint">' + note + '</p>' : '') + '</div>';
     };
@@ -633,7 +634,7 @@
         '<p class="hint">A freeze frame is a snapshot of sensor values at the moment a code is <b>confirmed and stored</b> (mode 03). Pending codes (mode 07) usually do not have one. Scroll here if you just tapped Freeze frame — the result is in this card, under the code lists.</p>';
       toast('No freeze frame stored (normal when there are only pending codes)', 5000);
     } else {
-      el.innerHTML = '<h2>Freeze frame · ' + esc(ff.dtc) + '</h2><table class="ff">' + Object.keys(ff.values).map(function (pid) {
+      el.innerHTML = '<h2>Freeze frame · ' + esc(ff.dtc) + '</h2><p class="desc">' + esc(DTC.describe(ff.dtc) || 'No published fault name for this code') + '</p><table class="ff">' + Object.keys(ff.values).map(function (pid) {
         var d = PIDS.get(pid); var disp = PIDS.toDisplay(pid, ff.values[pid], settings.units);
         return '<tr><td>' + esc(d.name) + '</td><td>' + PIDS.format(disp.value, disp.unit) + ' ' + esc(disp.unit) + '</td></tr>';
       }).join('') + '</table>';

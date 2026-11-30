@@ -116,6 +116,9 @@ test('DTC decoding', () => {
   assert.deepEqual(DTC.parseDtcResponse('NO DATA', 3), []);
   assert.equal(DTC.describe('P0420'), 'Catalyst efficiency below threshold (Bank 1)');
   assert.equal(DTC.describe('P1234'), 'Manufacturer-specific code');
+  assert.equal(DTC.describe('P0001'), 'Fuel Volume Regulator A Control Circuit/Open');
+  assert.equal(DTC.describe('P1103'), 'Turbocharger Wastegate Actuator');
+  assert.equal(DTC.describe('U0001'), 'High speed CAN bus');
   // Count byte plus 00 padding used to shift P0420 into a different name.
   assert.deepEqual(DTC.parseDtcResponse('43 01 04 20 00', 3), ['P0420']);
   assert.deepEqual(DTC.parseDtcResponse('43 01 04 20 00 00 00', 3), ['P0420']);
