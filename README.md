@@ -1,4 +1,4 @@
-# OBD Scanner (v1.7.5)
+# OBD Scanner (v1.7.6)
 
 A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and talks to a
 **Bluetooth LE ELM327-style dongle** over Web Bluetooth. Plain HTML/JS/CSS with no build step, installable as a PWA.
@@ -6,6 +6,10 @@ A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and t
 **User manual and tips:** see [MANUAL.md](MANUAL.md) in this repo, or open **Help** in the app header
 (https://adioi909.github.io/obd-scanner/manual.html). The manual covers every tab, what the app can and cannot change
 on the vehicle (Clear codes is Mode 04; a Lab Mode 08 test can also start an on-board test after you confirm it; neither has an undo), diagnosis tips, Bluetooth troubleshooting, and a reference for the 2013 Mitsubishi test car.
+
+## v1.7.6 What the code means
+
+Read codes still shows the number and the standard name. Under that, common faults get a sentence. **P0420** says the bank 1 catalytic converter is not cleaning the exhaust, and that a pending code is not a reason to replace the converter. The lists are labeled Stored, Pending, and Permanent. Cache `obd-scanner-v1.7.6`.
 
 ## v1.7.5 Fault names
 

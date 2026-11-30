@@ -141,6 +141,38 @@
     return (/^P1|^P3[0-3]|^[BCU][12]/.test(code) ? 'Manufacturer-specific code' : '');
   }
 
-  var api = { decodeDtc: decodeDtc, parseDtcResponse: parseDtcResponse, parseMonitorStatus: parseMonitorStatus, describe: describe, DESCRIPTIONS: DESCRIPTIONS };
+  /** What the code means in a sentence. describe() stays the short SAE name. */
+  var PLAIN = {
+    P0420: 'The catalytic converter on bank 1 is not cleaning the exhaust well enough. The rear oxygen sensor is not seeing the converter store oxygen the way it should. Usual causes are a worn converter, an exhaust leak ahead of the rear sensor, or a lazy rear oxygen sensor. If this is only pending, it failed once this drive — do not replace the converter on a pending code alone.',
+    P0430: 'Same fault as P0420, on bank 2. The converter on that side is not cleaning the exhaust well enough.',
+    P0133: 'The upstream oxygen sensor on bank 1 is switching too slowly. A slow one can set a catalyst code even when the converter is fine.',
+    P0134: 'The upstream oxygen sensor on bank 1 is not switching. It may be dead, unplugged, or still cold.',
+    P0136: 'The oxygen sensor after the converter (bank 1) has a circuit fault. That is the sensor a P0420 is judged by.',
+    P0140: 'The oxygen sensor after the converter (bank 1) is not moving. A dead rear sensor can look like a bad converter.',
+    P0141: 'The heater in the rear oxygen sensor is not working, so that sensor stays cold and its reading is not trustworthy.',
+    P0171: 'Bank 1 is lean: too much air or not enough fuel. Look for a vacuum leak, a dirty mass-airflow sensor, low fuel pressure, or a lazy upstream oxygen sensor.',
+    P0172: 'Bank 1 is rich: too much fuel or not enough air. Look for a leaking injector, high fuel pressure, or an oxygen sensor stuck rich.',
+    P0174: 'Bank 2 is lean: too much air or not enough fuel on that bank.',
+    P0175: 'Bank 2 is rich: too much fuel or not enough air on that bank.',
+    P0300: 'Several cylinders are misfiring. Check plugs, coils, fuel, and vacuum leaks before replacing one part.',
+    P0301: 'Cylinder 1 is misfiring. Start with the spark plug and ignition coil on that cylinder.',
+    P0302: 'Cylinder 2 is misfiring. Start with the spark plug and ignition coil on that cylinder.',
+    P0303: 'Cylinder 3 is misfiring. Start with the spark plug and ignition coil on that cylinder.',
+    P0304: 'Cylinder 4 is misfiring. Start with the spark plug and ignition coil on that cylinder.',
+    P0442: 'A small evaporative leak. Click the gas cap tight, or replace it if the seal is cracked. Then check the vapor hoses and the vent valve.',
+    P0455: 'A large evaporative leak. A loose or missing gas cap, a broken hose, or a stuck-open vent valve.',
+    P0456: 'A very small evaporative leak. Often the gas-cap seal or a pinhole in a vapor hose.',
+    P0700: 'The transmission computer asked for the check-engine light. The actual transmission fault is stored in the transmission module, which this generic read may not list.'
+  };
+
+  function meaning(code) {
+    if (PLAIN[code]) return PLAIN[code];
+    var name = describe(code);
+    if (!name) return 'No standard description for this code. Tap Look up to see what it means.';
+    if (name === 'Manufacturer-specific code') return 'This code is specific to the vehicle maker. The generic list does not say which part failed. Tap Look up.';
+    return '';
+  }
+
+  var api = { decodeDtc: decodeDtc, parseDtcResponse: parseDtcResponse, parseMonitorStatus: parseMonitorStatus, describe: describe, meaning: meaning, DESCRIPTIONS: DESCRIPTIONS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DTC = api;
 })(this);

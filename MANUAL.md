@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.7.5**  
+**Version 1.7.6**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -35,6 +35,7 @@ This manual describes what the app actually does. It does not invent features. N
 20. [What changed in v1.7.0](#20-what-changed-in-v1-7-0)
 21. [What changed in v1.7.2](#21-what-changed-in-v1-7-2)
 22. [What changed in v1.7.3](#22-what-changed-in-v1-7-3)
+23. [What changed in v1.7.6](#23-what-changed-in-v1-7-6)
 
 ---
 
@@ -246,7 +247,7 @@ Live data that is **not** recording is paused automatically while a code or free
 | Pending | The fault failed once this drive cycle and is not yet confirmed. The MIL is often still off. Mode 07. |
 | Permanent | Stored in non-volatile memory after a confirmed emissions-related fault. **You cannot clear these with Mode 04.** They clear themselves after the related monitor has run and passed. Mode 0A. |
 
-Each code shows its number and, when the library has one, a short description. Tapping a code opens a Google search (if the VIN looks like this Mitsubishi, the search includes the make).
+Each code shows its number, the standard name, and — for the common ones — a sentence about what failed. **P0420** says the catalytic converter on bank 1 is not cleaning the exhaust, and that a pending code alone is not a reason to replace the converter. **Look up** opens a Google search (if the VIN looks like this Mitsubishi, the search includes the make).
 
 On the test car, a typical v1.6 read was: **pending P0420** (Catalyst system efficiency below threshold, bank 1), **0 stored**, MIL off.
 
@@ -728,4 +729,18 @@ The CVT probe on this 2013 Lancer, engine around 170 °F, is decisive. With head
 - Live CVT requests now wait about 3.2 s, past this clone's 2.1–2.8 s NO DATA. If a command still times out, the late prompt is drained before the next command.
 
 *OBD Scanner v1.7.5. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
+
+---
+
+## 23. What changed in v1.7.6
+
+Read codes says what failed, not which scan-tool mode the list came from.
+
+- The lists are **Stored codes**, **Pending codes**, and **Permanent codes**.
+- Under the standard name, common codes get a sentence. **P0420** says the bank 1 catalytic converter is not cleaning the exhaust well enough, and not to replace it on a pending code alone.
+- A code with no published name says to tap **Look up**.
+
+Nothing else changed. Clear codes is still the only vehicle write on the Codes tab. The Bluetooth connect / retry logic is unchanged.
+
+*OBD Scanner v1.7.6. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
 

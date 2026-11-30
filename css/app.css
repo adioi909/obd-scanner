@@ -45,7 +45,9 @@ input[type=checkbox] { width:28px; height:28px; accent-color:var(--acc); }
 .dtc { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:10px 0; border-top:1px solid var(--line); }
 .dtc-main { flex:1; min-width:0; }
 .dtc .code { font-size:28px; font-weight:800; letter-spacing:0.04em; font-family:ui-monospace,monospace; color:var(--acc); line-height:1.1; }
-.dtc .desc { color:var(--text); font-size:16px; font-weight:600; margin-top:4px; line-height:1.35; } .dtc a { color:var(--blue); font-size:14px; white-space:nowrap; padding-top:6px; }
+.dtc .desc { color:var(--text); font-size:16px; font-weight:700; margin-top:4px; line-height:1.35; }
+.dtc .mean { color:var(--text); font-size:15px; font-weight:450; margin-top:6px; line-height:1.45; }
+.dtc a { color:var(--blue); font-size:14px; white-space:nowrap; padding-top:6px; }
 .empty { color:var(--dim); padding:6px 0; }
 .list-item { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 0; border-top:1px solid var(--line); }
 .list-item:first-of-type { border-top:0; } .list-item .meta { color:var(--dim); font-size:14px; }
