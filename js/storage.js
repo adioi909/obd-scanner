@@ -48,12 +48,19 @@
   function db() {
     if (dbp) return dbp;
     dbp = new Promise(function (resolve, reject) {
-      var req = indexedDB.open('obdscanner', 1);
+      var req = indexedDB.open('obdscanner', 2);
       req.onupgradeneeded = function () {
         var d = req.result;
-        d.createObjectStore('sessions', { keyPath: 'id' });
-        var rows = d.createObjectStore('rows', { autoIncrement: true });
-        rows.createIndex('sid', 'sid');
+        if (!d.objectStoreNames.contains('sessions')) d.createObjectStore('sessions', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('rows')) {
+          var rows = d.createObjectStore('rows', { autoIncrement: true });
+          rows.createIndex('sid', 'sid');
+        }
+        // v1.7.7: GPS fixes for the drive map. Old sessions simply have none.
+        if (!d.objectStoreNames.contains('gps')) {
+          var gps = d.createObjectStore('gps', { autoIncrement: true });
+          gps.createIndex('sid', 'sid');
+        }
       };
       req.onsuccess = function () { resolve(req.result); };
       req.onerror = function () { reject(req.error); };
@@ -87,11 +94,21 @@
       return out;
     }).then(function (rows) { return rows.sort(function (a, b) { return a.t - b.t; }); });
   }
+  function addGps(points) { return tx(['gps'], 'readwrite', function (t) { var s = t.objectStore('gps'); points.forEach(function (p) { s.add(p); }); }); }
+  function getGps(sid) {
+    return tx(['gps'], 'readonly', function (t) {
+      var out = []; var req = t.objectStore('gps').index('sid').openCursor(IDBKeyRange.only(sid));
+      req.onsuccess = function () { var c = req.result; if (c) { out.push(c.value); c.continue(); } };
+      return out;
+    }).then(function (pts) { return pts.sort(function (a, b) { return a.t - b.t; }); });
+  }
   function deleteSession(sid) {
-    return tx(['sessions', 'rows'], 'readwrite', function (t) {
+    return tx(['sessions', 'rows', 'gps'], 'readwrite', function (t) {
       t.objectStore('sessions').delete(sid);
-      var req = t.objectStore('rows').index('sid').openCursor(IDBKeyRange.only(sid));
-      req.onsuccess = function () { var c = req.result; if (c) { c.delete(); c.continue(); } };
+      ['rows', 'gps'].forEach(function (name) {
+        var req = t.objectStore(name).index('sid').openCursor(IDBKeyRange.only(sid));
+        req.onsuccess = function () { var c = req.result; if (c) { c.delete(); c.continue(); } };
+      });
     });
   }
 
@@ -129,5 +146,5 @@
   }
 
   root.Store = { loadSettings: loadSettings, saveSettings: saveSettings, loadProfiles: loadProfiles, saveProfiles: saveProfiles, restorePresets: restorePresets,
-    putSession: putSession, addRows: addRows, createRowBuffer: createRowBuffer, listSessions: listSessions, getRows: getRows, deleteSession: deleteSession };
+    putSession: putSession, addRows: addRows, addGps: addGps, getGps: getGps, createRowBuffer: createRowBuffer, listSessions: listSessions, getRows: getRows, deleteSession: deleteSession };
 })(this);

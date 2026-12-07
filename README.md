@@ -1,4 +1,4 @@
-# OBD Scanner (v1.7.6)
+# OBD Scanner (v1.7.7)
 
 A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and talks to a
 **Bluetooth LE ELM327-style dongle** over Web Bluetooth. Plain HTML/JS/CSS with no build step, installable as a PWA.
@@ -6,6 +6,10 @@ A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and t
 **User manual and tips:** see [MANUAL.md](MANUAL.md) in this repo, or open **Help** in the app header
 (https://adioi909.github.io/obd-scanner/manual.html). The manual covers every tab, what the app can and cannot change
 on the vehicle (Clear codes is Mode 04; a Lab Mode 08 test can also start an on-board test after you confirm it; neither has an undo), diagnosis tips, Bluetooth troubleshooting, and a reference for the 2013 Mitsubishi test car.
+
+## v1.7.7 Drive map and playback
+
+Record saves the phone GPS with the gauges (Demo mode draws a practice route near San Marcos). Live shows the route while you record. Logs → **Play** replays the drive on the map with the gauges, at 1×, 2×, 3×, 4×, 8×, or 16×, forward or rewind, with −30s / +10s skips. Tap the route to jump there and keep playing. Map tiles need a signal; the track stays on the phone. Cache `obd-scanner-v1.7.7`.
 
 ## v1.7.6 What the code means
 

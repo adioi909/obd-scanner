@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.6';
+  var APP_VERSION = 'v1.7.7';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -53,12 +53,13 @@
     b.addEventListener('click', function () { showView(b.dataset.view); });
   });
   function showView(v) {
+    if (v !== 'logs') stopDrivePlay();
     document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.toggle('active', x.dataset.view === v); });
     document.querySelectorAll('.view').forEach(function (x) { x.classList.toggle('active', x.id === 'view-' + v); });
     if (v === 'console') scheduleConsole();
     if (v === 'logs') renderSessions();
     if (v === 'profiles') renderProfiles();
-    if (v === 'live') renderTiles();
+    if (v === 'live') { renderTiles(); if (liveMap && liveMap.map) setTimeout(function () { liveMap.map.invalidateSize(); }, 60); }
     window.scrollTo(0, 0);
   }
 
@@ -447,16 +448,93 @@
   }
   $('#btn-live').onclick = function () { state.live ? stopLive() : startLive(); };
 
-  // ---------------- Recording ----------------
+  // ---------------- Recording + live GPS ----------------
+  var liveMap = null;
+  function gpsSpeedText(mps) {
+    if (mps == null || mps < 0 || isNaN(mps)) return '';
+    return settings.units === 'metric' ? (mps * 3.6).toFixed(0) + ' km/h' : (mps * 2.23694).toFixed(0) + ' mph';
+  }
+  function tileLayer() {
+    return L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap &copy; CARTO', subdomains: 'abcd', maxZoom: 20
+    });
+  }
+  function showLiveMap(on) {
+    var card = $('#live-map-card'); if (!card) return;
+    card.classList.toggle('hidden', !on);
+    if (!on) return;
+    if (typeof L === 'undefined') { var n = $('#live-map-note'); if (n) n.textContent = 'Map library did not load. Gauges still record.'; return; }
+    if (!liveMap) {
+      var map = L.map('live-map', { zoomControl: true }).setView([29.8833, -97.9414], 13);
+      tileLayer().addTo(map);
+      liveMap = {
+        map: map,
+        halo: L.polyline([], { color: '#3a2a08', weight: 9, opacity: 0.95 }).addTo(map),
+        line: L.polyline([], { color: '#ffb020', weight: 5 }).addTo(map),
+        mark: L.circleMarker([29.8833, -97.9414], { radius: 8, color: '#fff', weight: 2, fillColor: '#ffb020', fillOpacity: 1 }).addTo(map),
+        n: 0
+      };
+    }
+    setTimeout(function () { if (liveMap) liveMap.map.invalidateSize(); }, 60);
+  }
+  function pushLiveFix(fix) {
+    showLiveMap(true);
+    if (!liveMap) return;
+    var ll = [fix.lat, fix.lng];
+    liveMap.line.addLatLng(ll);
+    if (liveMap.halo) liveMap.halo.addLatLng(ll);
+    liveMap.mark.setLatLng(ll);
+    if (liveMap.n++ === 0) liveMap.map.setView(ll, 16); else liveMap.map.panTo(ll);
+  }
+  function openTrack(meta, onFix) {
+    var stopped = false, last = null;
+    showLiveMap(true);
+    if (liveMap) { liveMap.line.setLatLngs([]); if (liveMap.halo) liveMap.halo.setLatLngs([]); liveMap.n = 0; }
+    if (state.transport && state.transport.kind === 'mock') {
+      var note = $('#live-map-note'); if (note) note.textContent = 'Demo route near San Marcos. A real recording uses the phone GPS.';
+      function tick() {
+        if (stopped || typeof Drive === 'undefined') return;
+        var g = Drive.demoFix(Date.now() - meta.start);
+        onFix({ sid: meta.id, t: Date.now(), lat: g.lat, lng: g.lng, spd: g.spd, head: g.head, acc: g.acc });
+      }
+      tick();
+      var timer = setInterval(tick, 1000);
+      return { stop: function () { stopped = true; clearInterval(timer); } };
+    }
+    if (!navigator.geolocation) {
+      var n0 = $('#live-map-note'); if (n0) n0.textContent = 'This browser has no GPS. Gauges still record.';
+      return { stop: function () {} };
+    }
+    var n1 = $('#live-map-note'); if (n1) n1.textContent = 'Waiting for GPS…';
+    var watch = navigator.geolocation.watchPosition(function (pos) {
+      if (stopped) return;
+      var c = pos.coords;
+      if (c.latitude == null || c.longitude == null) return;
+      var fix = { sid: meta.id, t: Date.now(), lat: c.latitude, lng: c.longitude, spd: c.speed, head: c.heading, acc: c.accuracy };
+      if (last && fix.t - last.t < 800 && typeof Drive !== 'undefined' && Drive.haversine(last, fix) < 3) return;
+      last = fix;
+      onFix(fix);
+      var spd = gpsSpeedText(c.speed);
+      if (n1) n1.textContent = (spd || 'GPS on') + (c.accuracy != null ? ' · ±' + Math.round(c.accuracy) + ' m' : '');
+    }, function (err) {
+      if (n1) n1.textContent = 'GPS blocked (' + ((err && err.message) || 'denied') + '). The drive still records gauges.';
+    }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+    return { stop: function () { stopped = true; try { navigator.geolocation.clearWatch(watch); } catch (e) { /* ignore */ } } };
+  }
   async function startRecording() {
     if (!requireConn()) return;
     var p = activeProfile(); if (!p) return;
-    var meta = { id: 's-' + Date.now(), name: p.name + ' ' + new Date().toLocaleString(), profile: p.name, pids: livePids().slice(), start: Date.now(), end: null, samples: 0, vin: state.vin || null, adapter: state.transport.kind };
-    await Store.putSession(meta);
+    var meta = { id: 's-' + Date.now(), name: p.name + ' ' + new Date().toLocaleString(), profile: p.name, pids: livePids().slice(), start: Date.now(), end: null, samples: 0, gps: 0, vin: state.vin || null, adapter: state.transport.kind };
+    var gb = Store.createRowBuffer({ maxRows: 20, intervalMs: 3000, write: Store.addGps,
+      onError: function (e) { log('warn', 'GPS save failed (will retry): ' + (e && e.message)); },
+      onFlushed: function () { meta.gps = gb.stats.rows; } });
+    var track = openTrack(meta, function (fix) { gb.push(fix); pushLiveFix(fix); });
+    try { await Store.putSession(meta); }
+    catch (e) { track.stop(); toast('Could not start recording'); return; }
     var rb = Store.createRowBuffer({ maxRows: 25, intervalMs: 3000,
       onError: function (e) { log('warn', 'Save failed (will retry): ' + (e && e.message)); },
-      onFlushed: function () { if (state.recording && state.recording.meta === meta) { meta.end = Date.now(); Store.putSession(meta).catch(function () {}); } } });
-    state.recording = { meta: meta, rows: rb };
+      onFlushed: function () { if (state.recording && state.recording.meta === meta) { meta.end = Date.now(); meta.gps = gb.stats.rows; Store.putSession(meta).catch(function () {}); } } });
+    state.recording = { meta: meta, rows: rb, gps: gb, track: track };
     $('#btn-rec').textContent = '■ Stop recording'; $('#btn-rec').classList.add('on');
     if (!state.live) await startLive();
     toast('Recording started');
@@ -469,18 +547,24 @@
     });
     r.rows.push({ sid: r.meta.id, t: t, v: copy }); r.meta.samples++;
   }
-  /** Force-flush buffered rows (Stop, tab hidden, pagehide, beforeunload). */
+  /** Force-flush buffered rows and GPS (Stop, tab hidden, pagehide, beforeunload). */
   function flush(reason) {
     var r = state.recording; if (!r) return Promise.resolve();
     r.meta.end = Date.now();
-    return r.rows.flush(reason).then(function () { return Store.putSession(r.meta); }).catch(function (e) { log('warn', 'Save failed: ' + e.message); });
+    var p = r.rows.flush(reason);
+    if (r.gps) p = p.then(function () { return r.gps.flush(reason); });
+    return p.then(function () { r.meta.gps = r.gps ? r.gps.stats.rows : (r.meta.gps || 0); return Store.putSession(r.meta); }).catch(function (e) { log('warn', 'Save failed: ' + e.message); });
   }
   async function stopRecording() {
     var r = state.recording; if (!r) return;
-    await r.rows.stop(); r.meta.end = Date.now(); await Store.putSession(r.meta);
+    if (r.track) r.track.stop();
+    await r.rows.stop(); if (r.gps) await r.gps.stop();
+    r.meta.end = Date.now(); r.meta.gps = r.gps ? r.gps.stats.rows : 0;
+    await Store.putSession(r.meta);
     if (r.meta.gaps && r.meta.gaps.length) log('info', 'Session had ' + r.meta.gaps.length + ' background gap(s): ' + r.meta.gaps.map(function (g) { return g.seconds + 's'; }).join(', '));
     state.recording = null;
     $('#btn-rec').textContent = '● Record'; $('#btn-rec').classList.remove('on');
+    var note = $('#live-map-note'); if (note && r.meta.gps) note.textContent = 'Route saved (' + r.meta.gps + ' GPS points). Open Logs and tap Play.';
     toast('Saved ' + r.meta.samples + ' samples to Logs');
   }
   $('#btn-rec').onclick = function () { state.recording ? stopRecording() : startRecording(); };
@@ -491,10 +575,11 @@
     var el = $('#session-list');
     el.innerHTML = '<div class="card"><h2>Recorded sessions</h2>' + (list.length ? list.map(function (s) {
       var dur = (s.end || s.start) - s.start; var rate = dur > 0 ? s.samples / (dur / 1000) : 0;
-      return '<div class="list-item"><div><b>' + esc(s.name) + '</b><div class="meta">' + s.samples + ' samples · ' + fmtDur(dur) + ' · ' + rate.toFixed(1) + ' Hz' + (s.adapter === 'mock' ? ' · demo' : '') + '</div></div>' +
-        '<div class="btn-row"><button class="btn small" data-view-s="' + s.id + '">View</button><button class="btn small" data-csv="' + s.id + '">CSV</button><button class="btn small danger" data-del-s="' + s.id + '">✕</button></div></div>';
+      return '<div class="list-item"><div><b>' + esc(s.name) + '</b><div class="meta">' + s.samples + ' samples · ' + fmtDur(dur) + ' · ' + rate.toFixed(1) + ' Hz' + (s.gps ? ' · map' : '') + (s.adapter === 'mock' ? ' · demo' : '') + '</div></div>' +
+        '<div class="btn-row"><button class="btn small primary" data-play-s="' + s.id + '">Play</button><button class="btn small" data-view-s="' + s.id + '">Charts</button><button class="btn small" data-csv="' + s.id + '">CSV</button><button class="btn small danger" data-del-s="' + s.id + '">✕</button></div></div>';
     }).join('') : '<div class="empty">No sessions yet. Go to Live, pick a profile and hit Record.</div>') + '</div>';
-    el.querySelectorAll('[data-view-s]').forEach(function (b) { b.onclick = function () { viewSession(b.dataset.viewS); }; });
+    el.querySelectorAll('[data-view-s]').forEach(function (b) { b.onclick = function () { viewSession(b.dataset.viewS, false); }; });
+    el.querySelectorAll('[data-play-s]').forEach(function (b) { b.onclick = function () { viewSession(b.dataset.playS, true); }; });
     el.querySelectorAll('[data-csv]').forEach(function (b) { b.onclick = function () { exportCsv(b.dataset.csv); }; });
     el.querySelectorAll('[data-del-s]').forEach(function (b) {
       b.onclick = async function () {
@@ -508,34 +593,160 @@
     var list = await Store.listSessions();
     var meta = list.find(function (s) { return s.id === sid; });
     var rows = await Store.getRows(sid);
-    return { meta: meta, rows: rows };
+    var gps = [];
+    try { gps = await Store.getGps(sid); } catch (e) { gps = []; }
+    return { meta: meta, rows: rows, gps: gps };
   }
 
-  async function viewSession(sid) {
-    var sd = await sessionData(sid); var m = sd.meta, rows = sd.rows;
+  var drivePlay = null;
+  function stopDrivePlay() {
+    if (!drivePlay) return;
+    drivePlay.playing = false;
+    if (drivePlay.raf) cancelAnimationFrame(drivePlay.raf);
+    if (drivePlay.map) { try { drivePlay.map.remove(); } catch (e) { /* ignore */ } }
+    drivePlay = null;
+  }
+  function paintDrive() {
+    var d = drivePlay; if (!d) return;
+    var row = (typeof Drive !== 'undefined') ? Drive.rowAt(d.rows, d.t) : null;
+    d.pids.forEach(function (pid) {
+      var el = document.getElementById('pg-' + pid); if (!el) return;
+      var raw = row && row.v ? row.v[pid] : null;
+      el.textContent = raw == null ? '--' : PIDS.format(PIDS.toDisplay(pid, raw, settings.units).value, PIDS.unitFor(pid, settings.units));
+    });
+    var fix = d.fixes.length && typeof Drive !== 'undefined' ? Drive.fixAt(d.fixes, d.t) : null;
+    if (d.mark && fix) {
+      var ll = [fix.lat, fix.lng];
+      d.mark.setLatLng(ll);
+      if (d.follow) d.map.panTo(ll, { animate: false });
+    }
+    var clock = $('#play-clock'); if (clock) clock.textContent = fmtDur(d.t - d.start) + ' / ' + fmtDur(d.end - d.start);
+    var extra = $('#play-extra');
+    if (extra) extra.textContent = (d.dir < 0 ? 'Rewind ' : '') + d.speed + '×' + (fix && fix.spd != null ? ' · ' + gpsSpeedText(fix.spd) : '') + (d.fixes.length ? '' : ' · no GPS on this drive');
+    var scrub = $('#play-scrub');
+    if (scrub && document.activeElement !== scrub) scrub.value = String(Math.round(d.t - d.start));
+  }
+  function driveLoop(ts) {
+    var d = drivePlay; if (!d || !d.playing) return;
+    var dt = d.last ? Math.min(250, ts - d.last) : 0;
+    d.last = ts;
+    var step = Drive.advance(d.t, dt, d.speed, d.dir, d.start, d.end);
+    d.t = step.t;
+    paintDrive();
+    if (step.edge) { d.playing = false; var b = $('#play-toggle'); if (b) b.textContent = 'Play'; return; }
+    d.raf = requestAnimationFrame(driveLoop);
+  }
+  function setDrivePlaying(on) {
+    var d = drivePlay; if (!d) return;
+    if (d.raf) cancelAnimationFrame(d.raf);
+    d.raf = 0;
+    d.playing = on;
+    var b = $('#play-toggle'); if (b) b.textContent = on ? 'Pause' : 'Play';
+    if (!on) { d.last = 0; return; }
+    if (d.dir > 0 && d.t >= d.end) d.t = d.start;
+    if (d.dir < 0 && d.t <= d.start) d.t = d.end;
+    d.last = 0;
+    d.raf = requestAnimationFrame(driveLoop);
+  }
+  function seekDrive(t, resume) {
+    var d = drivePlay; if (!d) return;
+    d.t = Drive.clampTime(t, d.start, d.end);
+    d.last = 0;
+    d.follow = true;
+    paintDrive();
+    if (resume) setDrivePlaying(true);
+  }
+  function mountPlayMap(fixes) {
+    if (typeof L === 'undefined' || !fixes.length) return null;
+    var map = L.map('play-map', { zoomControl: true });
+    tileLayer().addTo(map);
+    var latlngs = fixes.map(function (f) { return [f.lat, f.lng]; });
+    L.polyline(latlngs, { color: '#3a2a08', weight: 9, opacity: 0.95 }).addTo(map);
+    var line = L.polyline(latlngs, { color: '#ffb020', weight: 5 }).addTo(map);
+    var mark = L.circleMarker(latlngs[0], { radius: 9, color: '#fff', weight: 2, fillColor: '#ffb020', fillOpacity: 1 }).addTo(map);
+    if (latlngs.length > 1) map.fitBounds(line.getBounds().pad(0.25)); else map.setView(latlngs[0], 16);
+    map.on('click', function (e) {
+      if (!drivePlay) return;
+      var hit = Drive.tapSeek(fixes, e.latlng.lat, e.latlng.lng, map.getZoom());
+      if (!hit) { toast('Tap the route'); return; }
+      seekDrive(hit.t, true);
+    });
+    map.on('dragstart', function () { if (drivePlay) drivePlay.follow = false; });
+    setTimeout(function () { map.invalidateSize(); }, 80);
+    return { map: map, mark: mark };
+  }
+
+  async function viewSession(sid, autoplay) {
+    stopDrivePlay();
+    var sd = await sessionData(sid); var m = sd.meta, rows = sd.rows, fixes = sd.gps || [];
+    if (!m) { toast('Session not found'); return; }
     var el = $('#session-detail');
+    var end = m.end || (rows.length ? rows[rows.length - 1].t : (fixes.length ? fixes[fixes.length - 1].t : m.start));
+    if (end < m.start) end = m.start;
     var xs = rows.map(function (r) { return (r.t - m.start) / 1000; });
+    var pids = (m.pids || []).filter(function (pid) { return PIDS.get(pid); });
+    var speeds = (typeof Drive !== 'undefined' ? Drive.SPEEDS : [1, 2, 3, 4, 8, 16]);
     var html = '<div class="card"><div class="btn-row"><button class="btn small" id="sd-close">← Back</button><button class="btn small" id="sd-csv">Export CSV</button>' +
       (navigator.canShare ? '<button class="btn small" id="sd-share">Share</button>' : '') + '</div><h3 style="margin-top:10px">' + esc(m.name) + '</h3>' +
-      '<div class="meta">' + rows.length + ' samples · ' + fmtDur((m.end || m.start) - m.start) + (m.vin ? ' · VIN ' + esc(m.vin) : '') + (m.gaps && m.gaps.length ? ' · ' + m.gaps.length + ' background gap(s): ' + m.gaps.map(function (g) { return g.seconds + 's'; }).join(', ') : '') + (rows.length > 1000 ? ' · charts downsampled for drawing (stats and CSV use all samples)' : '') + '</div>';
-    m.pids.forEach(function (pid) {
+      '<div class="meta">' + rows.length + ' samples · ' + fmtDur(end - m.start) + (fixes.length ? ' · ' + fixes.length + ' GPS points' : ' · no GPS') + (m.vin ? ' · VIN ' + esc(m.vin) : '') + (m.gaps && m.gaps.length ? ' · ' + m.gaps.length + ' background gap(s): ' + m.gaps.map(function (g) { return g.seconds + 's'; }).join(', ') : '') + (rows.length > 1000 ? ' · charts downsampled for drawing (stats and CSV use all samples)' : '') + '</div>' +
+      '<h2 style="margin-top:14px">Playback</h2>' +
+      '<div id="play-map" class="drive-map' + (fixes.length ? '' : ' hidden') + '"></div>' +
+      (fixes.length ? '<p class="hint">Tap the route to jump there and keep playing. Drag the map to look around.</p>' : '<p class="hint">This drive has no GPS track, so the map stays empty. Gauges still play back. New recordings save location while Record is on.</p>') +
+      '<div class="tiles" id="play-gauges">' + pids.map(function (pid) {
+        var d = PIDS.get(pid);
+        return '<div class="tile"><div class="lbl">' + esc(d.short) + '</div><div><span class="val" id="pg-' + pid + '">--</span><span class="unit">' + esc(PIDS.unitFor(pid, settings.units)) + '</span></div></div>';
+      }).join('') + '</div>' +
+      '<input id="play-scrub" class="scrub" type="range" min="0" max="' + Math.max(0, Math.round(end - m.start)) + '" value="0" step="100">' +
+      '<div class="stats"><span id="play-clock">0:00</span><span id="play-extra">1×</span></div>' +
+      '<div class="btn-row"><button class="btn primary" id="play-toggle">Play</button><button class="btn" id="play-back">Rewind</button><button class="btn dir on" id="play-fwd">Forward</button><button class="btn small" id="play-follow">Follow</button></div>' +
+      '<div class="btn-row">' + speeds.map(function (s) { return '<button class="btn small spd' + (s === 1 ? ' on' : '') + '" data-spd="' + s + '">' + s + '×</button>'; }).join('') + '</div>' +
+      '<div class="btn-row"><button class="btn small" data-skip="-30000">−30s</button><button class="btn small" data-skip="-10000">−10s</button><button class="btn small" data-skip="10000">+10s</button><button class="btn small" data-skip="30000">+30s</button></div>' +
+      '</div>';
+    (m.pids || []).forEach(function (pid) {
       var d = PIDS.get(pid); if (!d) return;
       var ys = rows.map(function (r) { var v = r.v[pid]; return v == null ? null : PIDS.toDisplay(pid, v, settings.units).value; });
       var unit = PIDS.unitFor(pid, settings.units);
-      var sm = Chart.summary(ys); // full data set, never the downsampled chart points
-      var mn = sm.min, mx = sm.max, avg = sm.avg;
-      html += '<div class="chart-box"><div class="lbl"><b style="color:var(--text)">' + esc(d.name) + ' (' + esc(unit) + ')</b><span>min ' + PIDS.format(mn, unit) + ' · avg ' + PIDS.format(avg, unit) + ' · max ' + PIDS.format(mx, unit) + '</span></div><canvas data-chart="' + pid + '"></canvas></div>';
+      var sm = Chart.summary(ys);
+      html += '<div class="card chart-box"><div class="lbl"><b style="color:var(--text)">' + esc(d.name) + ' (' + esc(unit) + ')</b><span>min ' + PIDS.format(sm.min, unit) + ' · avg ' + PIDS.format(sm.avg, unit) + ' · max ' + PIDS.format(sm.max, unit) + '</span></div><canvas data-chart="' + pid + '"></canvas></div>';
     });
-    html += '</div>';
     el.innerHTML = html; el.classList.remove('hidden'); $('#session-list').classList.add('hidden');
     el.querySelectorAll('canvas[data-chart]').forEach(function (c) {
       var pid = c.dataset.chart;
       Chart.drawLine(c, xs, rows.map(function (r) { var v = r.v[pid]; return v == null ? null : PIDS.toDisplay(pid, v, settings.units).value; }));
     });
-    $('#sd-close').onclick = function () { el.classList.add('hidden'); $('#session-list').classList.remove('hidden'); };
+    var mounted = null;
+    try { mounted = mountPlayMap(fixes); } catch (e) { log('warn', 'Map failed: ' + e.message); }
+    drivePlay = { rows: rows, fixes: fixes, pids: pids, start: m.start, end: end, t: m.start, speed: 1, dir: 1, playing: false, follow: true, last: 0, raf: 0, map: mounted && mounted.map, mark: mounted && mounted.mark };
+    paintDrive();
+    $('#sd-close').onclick = function () { stopDrivePlay(); el.classList.add('hidden'); $('#session-list').classList.remove('hidden'); };
     $('#sd-csv').onclick = function () { exportCsv(sid); };
     var sh = $('#sd-share'); if (sh) sh.onclick = function () { exportCsv(sid, true); };
+    $('#play-toggle').onclick = function () { if (drivePlay) setDrivePlaying(!drivePlay.playing); };
+    function setDir(dir) {
+      if (!drivePlay) return;
+      drivePlay.dir = dir;
+      $('#play-back').classList.toggle('on', dir < 0);
+      $('#play-fwd').classList.toggle('on', dir > 0);
+      paintDrive();
+    }
+    $('#play-back').onclick = function () { setDir(-1); };
+    $('#play-fwd').onclick = function () { setDir(1); };
+    var follow = $('#play-follow'); if (follow) follow.onclick = function () { if (drivePlay) { drivePlay.follow = true; paintDrive(); } };
+    el.querySelectorAll('[data-spd]').forEach(function (b) {
+      b.onclick = function () {
+        if (!drivePlay) return;
+        drivePlay.speed = +b.dataset.spd;
+        el.querySelectorAll('[data-spd]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        paintDrive();
+      };
+    });
+    el.querySelectorAll('[data-skip]').forEach(function (b) {
+      b.onclick = function () { if (drivePlay) seekDrive(drivePlay.t + (+b.dataset.skip), drivePlay.playing); };
+    });
+    var scrub = $('#play-scrub');
+    scrub.oninput = function () { if (drivePlay) { drivePlay.t = drivePlay.start + (+scrub.value); drivePlay.last = 0; paintDrive(); } };
     window.scrollTo(0, 0);
+    if (autoplay) setDrivePlaying(true);
   }
 
   function csvPids(meta, rows) {
@@ -545,14 +756,17 @@
     (rows || []).forEach(function (r) { Object.keys(r.v || {}).forEach(add); });
     return list;
   }
-  function buildCsv(meta, rows, units) {
+  function buildCsv(meta, rows, units, gps) {
     var pids = csvPids(meta, rows);
+    var withGps = gps && gps.length && typeof Drive !== 'undefined';
     var head = ['timestamp', 'elapsed_s'].concat(pids.map(function (p) { var d = PIDS.get(p); return d.name + ' (' + PIDS.unitFor(p, units) + ') [' + PIDS.code(p) + ']'; }));
+    if (withGps) head.push('latitude', 'longitude');
     var q = function (s) { s = String(s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     var lines = [head.map(q).join(',')];
     rows.forEach(function (r) {
       var cols = [new Date(r.t).toISOString(), ((r.t - meta.start) / 1000).toFixed(3)];
       pids.forEach(function (p) { var v = r.v[p]; cols.push(v == null ? '' : +PIDS.toDisplay(p, v, units).value.toFixed(3)); });
+      if (withGps) { var f = Drive.fixAt(gps, r.t); cols.push(f ? f.lat.toFixed(6) : '', f ? f.lng.toFixed(6) : ''); }
       lines.push(cols.join(','));
     });
     return lines.join('\r\n');
@@ -572,7 +786,7 @@
 
   async function exportCsv(sid, share) {
     var sd = await sessionData(sid);
-    var csv = buildCsv(sd.meta, sd.rows, settings.units);
+    var csv = buildCsv(sd.meta, sd.rows, settings.units, sd.gps);
     var fname = csvFileName(sd.meta);
     var blob = new Blob([csv], { type: 'text/csv' });
     if (share && navigator.canShare) {
