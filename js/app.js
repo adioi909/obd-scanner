@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.7';
+  var APP_VERSION = 'v1.7.8';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -455,8 +455,10 @@
     return settings.units === 'metric' ? (mps * 3.6).toFixed(0) + ' km/h' : (mps * 2.23694).toFixed(0) + ' mph';
   }
   function tileLayer() {
-    return L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO', subdomains: 'abcd', maxZoom: 20
+    // OpenStreetMap's own tiles. No API key. CARTO's dark tiles now watermark "API key required".
+    return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+      maxZoom: 19
     });
   }
   function showLiveMap(on) {
