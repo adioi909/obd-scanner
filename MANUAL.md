@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.7.7**  
+**Version 1.7.8**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -37,6 +37,7 @@ This manual describes what the app actually does. It does not invent features. N
 22. [What changed in v1.7.3](#22-what-changed-in-v1-7-3)
 23. [What changed in v1.7.6](#23-what-changed-in-v1-7-6)
 24. [What changed in v1.7.7](#24-what-changed-in-v1-7-7)
+25. [What changed in v1.7.8](#25-what-changed-in-v1-7-8)
 
 ---
 
@@ -757,5 +758,11 @@ Record now keeps a GPS track with the gauges, and Logs can play that drive back.
 
 The Bluetooth connect / retry logic is unchanged. Clear codes is still the only vehicle write on the Codes tab.
 
-*OBD Scanner v1.7.7. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
+---
+
+## 25. What changed in v1.7.8
+
+The map no longer asks for an API key. Streets come from OpenStreetMap's own free tiles. The orange route and the gauges are unchanged.
+
+*OBD Scanner v1.7.8. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
 
