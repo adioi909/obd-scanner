@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.7.6**  
+**Version 1.7.7**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -36,6 +36,7 @@ This manual describes what the app actually does. It does not invent features. N
 21. [What changed in v1.7.2](#21-what-changed-in-v1-7-2)
 22. [What changed in v1.7.3](#22-what-changed-in-v1-7-3)
 23. [What changed in v1.7.6](#23-what-changed-in-v1-7-6)
+24. [What changed in v1.7.7](#24-what-changed-in-v1-7-7)
 
 ---
 
@@ -201,13 +202,14 @@ Unsupported PIDs in a preset still appear as N/S so you can see what the profile
 
 ## 7. Record and Logs
 
-**Record** (Live tab) starts a session. If live is not already running, it starts live for you. The button becomes **Stop recording**. While you record, you can still switch profiles; new PIDs are added to the session as they appear.
+**Record** (Live tab) starts a session and, on a phone, the GPS. If live is not already running, it starts live for you. The button becomes **Stop recording**. A map on the Live tab follows the car while you record. Demo mode draws a practice loop instead of using the phone location. While you record, you can still switch profiles; new PIDs are added to the session as they appear.
 
 When you stop, a toast reports how many samples were saved, for example: **Saved 220 samples to Logs**.
 
-Open the **Logs** tab to see recorded sessions: name, sample count, duration, average rate, and a "demo" tag if it was recorded in Demo mode.
+Open the **Logs** tab to see recorded sessions: name, sample count, duration, average rate, a "map" tag when GPS was saved, and a "demo" tag if it was recorded in Demo mode.
 
-- **View** opens stacked line charts, one graph per PID, with min / avg / max, in your current unit setting. (A recorded Quick look drive shows RPM, speed, coolant, load, module voltage, and throttle as separate graphs.)
+- **Play** opens the drive on a map with the gauges at that moment. Play, pause, rewind, or pick 1×, 2×, 3×, 4×, 8×, or 16×. **−30s / −10s / +10s / +30s** skip. Drag the bar to scrub. Tap the route to jump there and keep playing. **Follow** locks the map back onto the car after you have dragged it. Map pictures need a signal; the track itself is stored on the phone. A drive recorded before v1.7.7 has gauges only.
+- **Charts** opens the same session, including the stacked line charts, one graph per PID, with min / avg / max, in your current unit setting. (A recorded Quick look drive shows RPM, speed, coolant, load, module voltage, and throttle as separate graphs.)
 - **CSV** (on the list) or **Export CSV** (in the session view) downloads a comma-separated file you can open in Excel or Google Sheets. Columns are `timestamp`, `elapsed_s`, then one column per PID (header includes the name, PID id, and unit). Values use your current unit setting. Empty cells mean that sample did not include that PID (for example after a mid-session profile switch, earlier rows will not have the later PIDs).
 - **Share** appears in the session view when the browser supports the Web Share API. You can send the CSV to Gmail, Drive, Sheets, and similar apps.
 - **✕** deletes the session, after a confirmation. This cannot be undone.
@@ -742,5 +744,18 @@ Read codes says what failed, not which scan-tool mode the list came from.
 
 Nothing else changed. Clear codes is still the only vehicle write on the Codes tab. The Bluetooth connect / retry logic is unchanged.
 
-*OBD Scanner v1.7.6. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
+---
+
+## 24. What changed in v1.7.7
+
+Record now keeps a GPS track with the gauges, and Logs can play that drive back.
+
+- While **Record** is on, the Live tab shows the route. The phone asks for location once. If you say no, the gauges still record.
+- **Demo mode** draws a practice loop near San Marcos so you can try playback without a car.
+- **Logs → Play** moves a marker along the route and updates the gauges to that moment. Speeds are 1×, 2×, 3×, 4×, 8×, and 16×, forward or rewind. Skip buttons jump 10 or 30 seconds. Tap the route to resume from there.
+- Map pictures come from the network. The track and the gauges stay on the phone. Older logs have no route.
+
+The Bluetooth connect / retry logic is unchanged. Clear codes is still the only vehicle write on the Codes tab.
+
+*OBD Scanner v1.7.7. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
 
