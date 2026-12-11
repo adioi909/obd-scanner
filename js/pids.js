@@ -189,6 +189,26 @@
       return !supported || supported.indexOf(x) >= 0;
     });
   }
+  /** Every standard Mode 01 PID this car supports, plus any extra profile PIDs (experimental ones stay out unless the profile already has them). */
+  function recordSet(profilePids, supported, enhancedNS) {
+    var wanted = DEFS.map(function (d) { return d.pid; });
+    (profilePids || []).forEach(function (x) { if (wanted.indexOf(x) < 0) wanted.push(x); });
+    return pollList(wanted, supported, enhancedNS);
+  }
+  /** Keep the on-screen profile every sample and walk the rest of the record set in groups, so a slow dongle still moves the gauges. */
+  function recordBatch(all, priority, cursor, size) {
+    var pri = [];
+    (priority || []).forEach(function (p) { if (pri.indexOf(p) < 0) pri.push(p); });
+    var extras = (all || []).filter(function (p) { return pri.indexOf(p) < 0; });
+    var n = size == null ? 6 : size;
+    if (n < 1) n = 1;
+    var len = extras.length;
+    var c = len ? (((cursor || 0) % len) + len) % len : 0;
+    var take = Math.min(n, len);
+    var extra = [];
+    for (var i = 0; i < take; i++) extra.push(extras[(c + i) % len]);
+    return { pids: pri.concat(extra), next: len ? (c + take) % len : 0, total: pri.length + len };
+  }
   /** Is this PID available on the connected car? Enhanced PIDs count as supported until they fail. */
   function isSupported(pid, supported, enhancedNS) {
     var d = get(pid);
@@ -253,6 +273,6 @@
     { id: 'preset-mitsu-cvt', from: ['MCVT33', 'MCVT02', 'MCVT', 'MCVT8', 'MCVT3', 'MCVTJ', 'MCVTN', '05', '0C'], to: CVT_PIDS.slice() }
   ];
 
-  var api = { DEFS: DEFS, ENHANCED: ENHANCED, ALL: DEFS.concat(ENHANCED), CATEGORIES: CATEGORIES, PRESETS: PRESETS, get: get, isEnhanced: isEnhanced, isSupported: isSupported, code: code, decodeEnhanced: decodeEnhanced, cvtPoly: cvtPoly, cvtCubic: cvtCubic, pickCvt: pickCvt, PRESET_UPGRADES: PRESET_UPGRADES, length: length, decode: decode, toDisplay: toDisplay, pollList: pollList, unitFor: unitFor, format: format };
+  var api = { DEFS: DEFS, ENHANCED: ENHANCED, ALL: DEFS.concat(ENHANCED), CATEGORIES: CATEGORIES, PRESETS: PRESETS, get: get, isEnhanced: isEnhanced, isSupported: isSupported, code: code, decodeEnhanced: decodeEnhanced, cvtPoly: cvtPoly, cvtCubic: cvtCubic, pickCvt: pickCvt, PRESET_UPGRADES: PRESET_UPGRADES, length: length, decode: decode, toDisplay: toDisplay, pollList: pollList, recordSet: recordSet, recordBatch: recordBatch, unitFor: unitFor, format: format };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PIDS = api;
 })(this);
