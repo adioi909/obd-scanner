@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.8';
+  var APP_VERSION = 'v1.7.9';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -233,6 +233,26 @@
   function livePids() {
     return PIDS.pollList((activeProfile() || { pids: [] }).pids, state.supported, enhNS());
   }
+  /** Standard sensors the car supports, plus anything already on the profile (experimental PIDs are not added on their own). */
+  function recordAllList() {
+    var prof = (activeProfile() || { pids: [] }).pids;
+    if (!state.supported) return PIDS.pollList(prof, state.supported, enhNS());
+    return PIDS.recordSet(prof, state.supported, enhNS());
+  }
+  function paintRecordAll() {
+    var box = $('#rec-all'), lbl = $('#rec-all-lbl');
+    if (box) box.checked = !!settings.recordAll;
+    if (!lbl) return;
+    var n = (state.connected && state.supported) ? recordAllList().length : 0;
+    lbl.textContent = n ? ('Record all sensors (' + n + ')') : 'Record all sensors';
+  }
+  function pidsThisCycle() {
+    var shown = livePids();
+    if (!(state.recording && settings.recordAll) || !state.supported) return shown;
+    var batch = PIDS.recordBatch(recordAllList(), shown, state.recordCursor || 0, 6);
+    state.recordCursor = batch.next;
+    return batch.pids;
+  }
   $('#live-profile').addEventListener('change', function (e) {
     settings.activeProfile = e.target.value; Store.saveSettings(settings); renderTiles();
     var pids = livePids();
@@ -325,6 +345,7 @@
     tileStats = {};
     var rb = $('#btn-retry-cvt'); if (rb) rb.classList.toggle('hidden', !p.pids.some(function (x) { return PIDS.isEnhanced(x); }));
     liveValues = {};
+    paintRecordAll();
     updateCvtNote();
   }
   function markTileNS(pid) {
@@ -411,15 +432,23 @@
     if (!pids0.length) { toast('This car supports none of the PIDs in this profile'); return; }
     state.live = true; $('#btn-live').textContent = 'Stop live'; keepAwake(true);
     log('info', 'Live start: ' + pids0.join(',') + ' (raw request/response lines are always logged; switching profile mid-live rebuilds this list)');
-    var cycles = 0, t0 = Date.now(), recent = [], lastKey = '';
+    var cycles = 0, t0 = Date.now(), recent = [], lastKey = '', lastSweep = '';
     liveLoop = (async function () {
       while (state.live && state.connected) {
         if (state.obd.adapter.dirty) {
           try { if (await state.obd.resync()) { showDirty(false); toast('Adapter settings re-synced before live polling', 3000); } }
           catch (e) { if (e.message === 'CANCELLED') break; log('warn', 'Re-sync failed: ' + e.message); await sleep(500); continue; }
         }
-        var pids = livePids(), key = pids.join(',');
+        var shown = livePids(), key = shown.join(',');
         if (key !== lastKey) { log('info', 'Live poll list: ' + (key || '(empty)')); lastKey = key; }
+        var pids = pidsThisCycle();
+        if (state.recording && settings.recordAll) {
+          var sweep = 'all:' + recordAllList().length;
+          if (sweep !== lastSweep) {
+            log('info', 'Record all sensors: ' + recordAllList().length + ' supported. Each sample keeps this profile and adds the next group.');
+            lastSweep = sweep;
+          }
+        } else lastSweep = '';
         if (!pids.length) { await sleep(200); continue; }
         var vals;
         try { vals = await state.obd.queryPids(pids); } catch (e) { if (e.message === 'CANCELLED') break; log('warn', e.message); await sleep(300); continue; }
@@ -526,7 +555,8 @@
   async function startRecording() {
     if (!requireConn()) return;
     var p = activeProfile(); if (!p) return;
-    var meta = { id: 's-' + Date.now(), name: p.name + ' ' + new Date().toLocaleString(), profile: p.name, pids: livePids().slice(), start: Date.now(), end: null, samples: 0, gps: 0, vin: state.vin || null, adapter: state.transport.kind };
+    var tag = settings.recordAll ? ' + all sensors' : '';
+    var meta = { id: 's-' + Date.now(), name: p.name + tag + ' ' + new Date().toLocaleString(), profile: p.name + tag, pids: livePids().slice(), recordAll: !!settings.recordAll, start: Date.now(), end: null, samples: 0, gps: 0, vin: state.vin || null, adapter: state.transport.kind };
     var gb = Store.createRowBuffer({ maxRows: 20, intervalMs: 3000, write: Store.addGps,
       onError: function (e) { log('warn', 'GPS save failed (will retry): ' + (e && e.message)); },
       onFlushed: function () { meta.gps = gb.stats.rows; } });
@@ -536,18 +566,30 @@
     var rb = Store.createRowBuffer({ maxRows: 25, intervalMs: 3000,
       onError: function (e) { log('warn', 'Save failed (will retry): ' + (e && e.message)); },
       onFlushed: function () { if (state.recording && state.recording.meta === meta) { meta.end = Date.now(); meta.gps = gb.stats.rows; Store.putSession(meta).catch(function () {}); } } });
-    state.recording = { meta: meta, rows: rb, gps: gb, track: track };
+    state.recordCursor = 0;
+    state.recording = { meta: meta, rows: rb, gps: gb, track: track, hold: null };
     $('#btn-rec').textContent = '■ Stop recording'; $('#btn-rec').classList.add('on');
     if (!state.live) await startLive();
     toast('Recording started');
   }
   function recordRow(t, vals) {
     var r = state.recording, copy = {};
-    Object.keys(vals || {}).forEach(function (k) {
-      copy[k] = vals[k];
+    if (settings.recordAll) {
+      r.hold = r.hold || {};
+      Object.keys(vals || {}).forEach(function (k) { if (vals[k] != null) r.hold[k] = vals[k]; });
+      var allow = recordAllList();
+      Object.keys(r.hold).forEach(function (k) {
+        if (allow.indexOf(k) < 0) delete r.hold[k];
+        else copy[k] = r.hold[k];
+      });
+    } else {
+      Object.keys(vals || {}).forEach(function (k) { copy[k] = vals[k]; });
+    }
+    Object.keys(copy).forEach(function (k) {
       if (r.meta.pids.indexOf(k) < 0) r.meta.pids.push(k);
     });
     r.rows.push({ sid: r.meta.id, t: t, v: copy }); r.meta.samples++;
+    r.meta.recordAll = !!settings.recordAll;
   }
   /** Force-flush buffered rows and GPS (Stop, tab hidden, pagehide, beforeunload). */
   function flush(reason) {
@@ -570,6 +612,21 @@
     toast('Saved ' + r.meta.samples + ' samples to Logs');
   }
   $('#btn-rec').onclick = function () { state.recording ? stopRecording() : startRecording(); };
+  var recAll = $('#rec-all');
+  if (recAll) {
+    recAll.checked = !!settings.recordAll;
+    recAll.addEventListener('change', function () {
+      settings.recordAll = recAll.checked;
+      Store.saveSettings(settings);
+      state.recordCursor = 0;
+      if (state.recording) {
+        state.recording.meta.recordAll = !!settings.recordAll;
+        if (settings.recordAll && state.recording.meta.profile.indexOf('all sensors') < 0) state.recording.meta.profile += ' + all sensors';
+      }
+      paintRecordAll();
+      log('info', settings.recordAll ? 'Record all sensors on' : 'Record all sensors off');
+    });
+  }
 
   // ---------------- Sessions / logs ----------------
   async function renderSessions() {

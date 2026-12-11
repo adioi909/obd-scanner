@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.7.8**  
+**Version 1.7.9**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -38,6 +38,7 @@ This manual describes what the app actually does. It does not invent features. N
 23. [What changed in v1.7.6](#23-what-changed-in-v1-7-6)
 24. [What changed in v1.7.7](#24-what-changed-in-v1-7-7)
 25. [What changed in v1.7.8](#25-what-changed-in-v1-7-8)
+26. [What changed in v1.7.9](#26-what-changed-in-v1-7-9)
 
 ---
 
@@ -150,7 +151,7 @@ Pull-to-refresh is disabled in the app so a downward swipe cannot reload the pag
 1. Pick a **profile** (a set of PIDs). Built-in presets are listed below; you can add your own under **Profiles**.
 2. Tap **Start live**. The button becomes **Stop live**. The status bar shows approximate read rate (Hz), sample count, and elapsed time.
 3. Each tile shows the current value, unit, and min / max for this live session.
-4. Tap **Record** to start saving samples (see [Record and Logs](#7-record-and-logs)).
+4. Tap **Record** to start saving samples (see [Record and Logs](#7-record-and-logs)). **Record all sensors**, under that button, is off unless you turn it on. Off, the log is just this profile. On, the drive also saves every other standard sensor the car supports.
 
 While live (including while recording) the app requests a **wake lock** so the phone is less likely to sleep and drop the link. Chrome drops that lock every time the app goes to the background or the screen locks; since v1.7.0 the app asks for it again automatically as soon as you come back. That is still not a guarantee; see Tips.
 
@@ -204,6 +205,13 @@ Unsupported PIDs in a preset still appear as N/S so you can see what the profile
 ## 7. Record and Logs
 
 **Record** (Live tab) starts a session and, on a phone, the GPS. If live is not already running, it starts live for you. The button becomes **Stop recording**. A map on the Live tab follows the car while you record. Demo mode draws a practice loop instead of using the phone location. While you record, you can still switch profiles; new PIDs are added to the session as they appear.
+
+**Record all sensors** sits under Record. It stays off until you turn it on, and the phone remembers the choice.
+
+- **Off.** The log is the profile you picked: Quick look, Air intake, Fuel trims, or whichever is selected. This is the same as earlier versions.
+- **On.** Each sample still reads that profile, so those tiles keep updating, and also reads the next group of other standard sensors this car said it supports. After a few seconds every one of those sensors has a value, and later rows keep the last reading so the CSV is filled in. The number on the switch is how many sensors that is on this car.
+- Experimental CVT requests are not added by this switch. They are still read only when the Mitsubishi CVT profile is selected.
+- The sample rate is a bit slower with the switch on, because each sample asks for more. GPS keeps updating either way.
 
 When you stop, a toast reports how many samples were saved, for example: **Saved 220 samples to Logs**.
 
@@ -764,5 +772,17 @@ The Bluetooth connect / retry logic is unchanged. Clear codes is still the only 
 
 The map no longer asks for an API key. Streets come from OpenStreetMap's own free tiles. The orange route and the gauges are unchanged.
 
-*OBD Scanner v1.7.8. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
+---
+
+## 26. What changed in v1.7.9
+
+A drive can log every standard sensor, not only Quick look, Air intake, or Fuel trims.
+
+- **Record all sensors** is on the Live tab, under Record. It is off until you turn it on.
+- With it on, the GPS track is unchanged and the tiles stay on the profile you are watching. The log also fills in the other standard sensors the car supports.
+- Experimental CVT reads are not part of that list unless you already selected the CVT profile.
+
+The Bluetooth connect / retry logic is unchanged. Clear codes is still the only vehicle write on the Codes tab.
+
+*OBD Scanner v1.7.9. This manual matches the app as published. It is a personal tool, not a substitute for a service manual or a dealer-level scan tool.*
 
