@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.8.0';
+  var APP_VERSION = 'v1.8.1';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -87,13 +87,8 @@
   // ---------------- Connect ----------------
   if (!Transport.BleTransport.isSupported()) $('#bt-warning').classList.remove('hidden');
 
-  var failedTransport = null, attemptSummary = '';
+  var attemptSummary = '';
   function showConnHelp(e, t) {
-    var wedged = !!(e && e.wedged);
-    $('#conn-wedge').classList.toggle('hidden', !wedged);
-    $('#conn-help-text').classList.toggle('hidden', wedged);
-    failedTransport = wedged ? t : null;
-    $('#btn-continue-connect').classList.toggle('hidden', !wedged);
     var hist = (e && e.attempts) || (t && t.attempts) || [];
     attemptSummary = hist.length ? 'OBD Scanner ' + APP_VERSION + ' connect attempts ' + new Date().toISOString() + '\n' + Transport.formatAttemptSummary(hist) : '';
     $('#conn-summary').textContent = attemptSummary;
@@ -101,20 +96,14 @@
     $('#btn-copy-summary').classList.toggle('hidden', !attemptSummary);
     $('#conn-help').classList.remove('hidden');
   }
-  $('#btn-continue-connect').onclick = function () {
-    var t = failedTransport; if (!t || state.connecting) return;
-    failedTransport = null;
-    connect('ble', false, t);
-  };
   $('#btn-copy-summary').onclick = async function () {
     if (!attemptSummary) return;
     try { await navigator.clipboard.writeText(attemptSummary); toast('Summary copied'); }
     catch (e) { downloadBlob(new Blob([attemptSummary], { type: 'text/plain' }), 'obd-connect-summary.txt'); toast('Summary downloaded'); }
   };
 
-  async function connect(kind, acceptAll, resumeT) {
+  async function connect(kind, acceptAll) {
     if (state.snapping) { toast('Wait for the snapshot to finish'); return; }
-    failedTransport = null;
     if (state.connected) await disconnect();
     else if (state.transport) {
       // Link was lost or a previous attempt failed: drop leftover GATT/listeners before a new connect.
@@ -128,8 +117,7 @@
     }
     var t;
     try {
-      if (resumeT) t = resumeT;
-      else if (kind === 'mock') t = new Transport.MockTransport({ log: log });
+      if (kind === 'mock') t = new Transport.MockTransport({ log: log });
       else {
         if (!Transport.BleTransport.isSupported()) { toast('Web Bluetooth not available here. Use Chrome on Android.'); return; }
         t = new Transport.BleTransport({ log: log, writeMode: settings.writeMode, notifyChar: settings.notifyChar, onStatus: function (m) { setStatus('busy', m); var pt = $('#conn-progress-text'); if (pt) pt.textContent = m; } });
@@ -138,7 +126,7 @@
       }
       setStatus('busy', 'Connecting…');
       if (t.kind === 'ble') { state.connecting = t; $('#conn-progress-text').textContent = 'Connecting…'; $('#conn-progress').classList.remove('hidden'); $('#conn-help').classList.add('hidden'); }
-      await t.connect(resumeT ? { resume: true } : undefined);
+      await t.connect();
     } catch (e) {
       log('warn', 'Connect failed: ' + (e && e.message));
       var userCancelled = e && (e.name === 'NotFoundError' || e.cancelled);
@@ -240,7 +228,6 @@
   $('#btn-mock').onclick = function () { connect('mock'); };
   $('#btn-disconnect').onclick = disconnect;
   $('#btn-forget').onclick = async function () {
-    failedTransport = null; $('#btn-continue-connect').classList.add('hidden');
     await disconnect();
     var n = 0;
     try {

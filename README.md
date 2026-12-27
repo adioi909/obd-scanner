@@ -1,4 +1,4 @@
-# OBD Scanner (v1.8.0)
+# OBD Scanner (v1.8.1)
 
 A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and talks to a
 **Bluetooth LE ELM327-style dongle** over Web Bluetooth. Plain HTML/JS/CSS with no build step, installable as a PWA.
@@ -7,10 +7,14 @@ A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and t
 (https://adioi909.github.io/obd-scanner/manual.html). The manual covers every tab, what the app can and cannot change
 on the vehicle (Clear codes is Mode 04; a Lab Mode 08 test can also start an on-board test after you confirm it; neither has an undo), diagnosis tips, Bluetooth troubleshooting, and a reference for the 2013 Mitsubishi test car.
 
+## v1.8.1 Full connect retries
+
+Connecting runs the full attempt budget again (up to 10 attempts, about 90 seconds), in the same order as v1.7.9. The v1.8.0 early stop after three hangs is gone. The failure card still lists each attempt with Copy summary. Cache `obd-scanner-v1.8.1`.
+
 ## v1.8.0 Backups, readiness and calculated metrics
 
 - **Logs:** Export all saves every session and snapshot to one JSON backup. Import backup adds only what is missing and never overwrites. The tab shows whether storage is persistent and how much is used. Saved drives show any 0–60 mph runs.
-- **Connect:** if three attempts in a row hang the same way on a link that never really resets, the app stops early and suggests toggling Bluetooth or replugging the dongle. Continue trying runs the remaining attempts. The failure card lists each attempt with a Copy summary button.
+- **Connect:** the failure card lists each attempt with a Copy summary button. (The early stop added here was removed in v1.8.1.)
 - **Codes:** readiness monitors for gasoline and diesel, and a one-tap Diagnostic snapshot (stored, pending and permanent codes, readiness, freeze frame, O2/lambda sample) that exports as JSON or CSV.
 - **Live:** Est. MPG, fuel-trim drift and an auto-arming 0–60 mph timer. An unplug reminder appears after the engine has run and then stays off for 15 seconds (Settings, on by default).
 - **Profiles:** optional vehicle label, saved onto each new recording, and optional slow PIDs read every 5 seconds.

@@ -1,4 +1,4 @@
-/* v1.8.0 browser smoke test: real IndexedDB migration, backup, snapshot, metrics, profiles and the early-stop card.
+/* v1.8.0 browser smoke test: real IndexedDB migration, backup, snapshot, metrics, profiles and the connect failure card.
    Usage: node tests/e2e-v180.js (needs puppeteer-core and Chrome). */
 const puppeteer = require('puppeteer-core');
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
@@ -76,7 +76,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   check(!!file, 'Export all downloaded ' + file);
   const backupPath = path.join(dl, file);
   const env = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
-  check(env.schemaVersion === 1 && env.appVersion === 'v1.8.0' && env.sessions.length === 1, 'backup envelope');
+  check(env.schemaVersion === 1 && env.appVersion === 'v1.8.1' && env.sessions.length === 1, 'backup envelope');
   await page.evaluate(() => Store.deleteSession('s-v2'));
   const input = await page.$('#import-file');
   await input.uploadFile(backupPath);
@@ -146,7 +146,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   await click('.tabs [data-view=connect]');
   await click('#btn-disconnect');
 
-  // Early-stop card with a fake wedged Bluetooth device.
+  // Failure card with a fake wedged Bluetooth device.
   await page.evaluate(() => {
     const u = s => '0000' + s + '-0000-1000-8000-00805f9b34fb';
     const hang = () => new Promise(() => {});
@@ -162,11 +162,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   });
   await click('#btn-connect');
   await page.waitForFunction(() => !document.querySelector('#conn-help').classList.contains('hidden'), { timeout: 10000 });
-  check(await visible('#conn-wedge') && await visible('#btn-continue-connect') && await visible('#btn-copy-summary'), 'early-stop card with Continue trying and Copy summary');
-  check((await text('#conn-summary')).split('\n').length === 4, 'summary lists 3 attempts');
-  await click('#btn-continue-connect');
-  await page.waitForFunction(() => !document.querySelector('#conn-help').classList.contains('hidden') && document.querySelector('#conn-summary').textContent.split('\n').length === 11, { timeout: 10000 });
-  check(!(await visible('#btn-continue-connect')), 'Continue trying ran the remaining attempts');
+  check(await visible('#btn-copy-summary') && await visible('#conn-summary'), 'failure card with summary and Copy summary');
+  check((await text('#conn-summary')).split('\n').length === 11, 'all 10 attempts ran and are listed');
 
   // Blocked upgrade in a separate browser profile.
   const ctx = await browser.createBrowserContext();
