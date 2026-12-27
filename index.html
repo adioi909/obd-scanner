@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
-<title>OBD Scanner v1.8.0</title>
+<title>OBD Scanner v1.8.1</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon.svg">
@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">OBD<span>Scanner</span><small class="ver" id="app-ver">v1.8.0</small> <a class="help-link" href="manual.html" target="_blank" rel="noopener">Help</a></div>
+  <div class="brand">OBD<span>Scanner</span><small class="ver" id="app-ver">v1.8.1</small> <a class="help-link" href="manual.html" target="_blank" rel="noopener">Help</a></div>
   <div id="status" class="pill off" role="status">Disconnected</div>
 </header>
 <div id="dirty-banner" class="banner hidden" role="alert">
@@ -47,11 +47,9 @@
       <button id="btn-cancel-connect" class="btn big danger full">Cancel</button>
     </div>
     <div id="conn-help" class="card warn hidden">
-      <div id="conn-wedge" class="hidden"><b>Stopped early: the Bluetooth link looks stuck.</b> Toggle Bluetooth off for 5 seconds and back on, or unplug and replug the OBD dongle. Force-stop Car Scanner / Torque if they are installed, then connect again. Or tap <b>Continue trying</b> to run the remaining attempts.</div>
       <div id="conn-help-text"><b>Couldn't get a working Bluetooth link.</b> Force-stop other OBD apps (Car Scanner / Torque, including "work in background"), toggle Bluetooth off and on, and unpair <b>OBDII</b> in Android Bluetooth settings if it is listed. Then tap <b>Forget and re-pick device</b>, and Connect dongle again. Watch for a pairing prompt on the phone. Then open Console and Copy log.</div>
       <pre id="conn-summary" class="probe-summary hidden"></pre>
       <div class="btn-row">
-        <button id="btn-continue-connect" class="btn primary grow hidden">Continue trying</button>
         <button id="btn-copy-summary" class="btn grow hidden">Copy summary</button>
       </div>
     </div>

@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.8.0**  
+**Version 1.8.1**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -9,10 +9,10 @@ In the app, tap **Help** in the header to open this manual.
 
 This manual describes what the app actually does. It does not invent features. Notes about the 2013 Mitsubishi test car come from real sessions, including a v1.6 screen recording on the vehicle.
 
-## New in v1.8.0
+## New in v1.8.0 and v1.8.1
 
 - **Backups:** On Logs, **Export all** saves every recording and snapshot to one JSON file. **Import backup** adds only what is missing and never overwrites. Logs also shows whether storage is persistent and how much space is used.
-- **Connect early stop:** If three attempts in a row hang on a Bluetooth link that does not seem to reset, the app stops and suggests toggling Bluetooth or replugging the dongle. **Continue trying** runs the remaining attempts. The failure card lists each attempt, with **Copy summary**.
+- **Connect attempts:** Connecting still tries up to 10 times. If it fails, the failure card lists each attempt, with **Copy summary**.
 - **Readiness monitors:** The Codes tab shows which emissions monitors are Ready, Not ready or Not supported.
 - **Diagnostic snapshot:** One tap on Codes saves stored, pending and permanent codes, readiness, the freeze frame and a short O2/lambda sample. Export it as JSON or CSV. It will not run while recording.
 - **Calculated metrics:** Live shows Est. MPG, fuel-trim drift and a 0–60 mph timer that arms after 2 seconds stopped. Turn on **Also poll the sensors these need** if your profile lacks those sensors; they are not recorded. Saved drives on Logs show any 0–60 runs.

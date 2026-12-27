@@ -1,4 +1,4 @@
-/* v1.8.0 tests: backups, IndexedDB migration, readiness, snapshots, wedged-link early stop and live metrics. */
+/* v1.8.0 tests: backups, IndexedDB migration, readiness, snapshots, connect retries and live metrics. */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path');
@@ -6,7 +6,7 @@ const V = require('../js/v180.js');
 const PIDS = require('../js/pids.js');
 const ELM = require('../js/elm.js');
 const { Obd } = require('../js/obd.js');
-const { BleTransport, MockTransport, ElmSession, detectWedged, formatAttemptSummary } = require('../js/transport.js');
+const { BleTransport, MockTransport, ElmSession, formatAttemptSummary } = require('../js/transport.js');
 const { createFakeGattDongle } = require('./fake-gatt.js');
 const { createFakeIdb } = require('./fake-idb.js');
 const root = path.join(__dirname, '..');
@@ -200,21 +200,17 @@ function connectTimes(fake, fn) {
   fake.device.gatt.connect = function () { const ms = fn(++i); return new Promise(r => setTimeout(r, ms)).then(() => orig.call(this)); };
 }
 
-test('v1.8.0: wedged GATT stops after 3 attempts, keeps the remembered winner, and Continue trying resumes', async () => {
+test('v1.8.1: repeated first-op hangs run all 10 attempts, keep the remembered winner and list every attempt', async () => {
   const store = { 'obd.bleVariant': 'fff1-s1500-nodiag-direct' };
   const variantStore = { get: k => store[k] || null, set: (k, v) => { store[k] = v; } };
   const { fake, t } = ble({ wedgeFn: () => true }, { variantStore });
   connectTimes(fake, i => (i === 1 ? 80 : 5));
   let err;
-  await assert.rejects(t.connect(), e => { err = e; return e.wedged && e.fatal; });
-  assert.equal(fake.stats.connects, 3);
-  assert.match(err.message, /Toggle Bluetooth/); assert.match(err.message, /unplug and replug/);
-  assert.equal(store['obd.bleVariant'], 'fff1-s1500-nodiag-direct');
-  assert.equal(err.attempts.length, 3);
-  assert.equal(formatAttemptSummary(err.attempts).split('\n').length, 3);
-  await assert.rejects(t.connect({ resume: true }), e => e.fatal && !e.wedged && /after 10 attempts/.test(e.message));
+  await assert.rejects(t.connect(), e => { err = e; return e.fatal && /after 10 attempts/.test(e.message); });
   assert.equal(fake.stats.connects, 10);
-  assert.ok(t.attempts.some(a => /writefirst/.test(a.variant)), 'Continue trying reaches the write-first variant');
+  assert.equal(store['obd.bleVariant'], 'fff1-s1500-nodiag-direct');
+  assert.equal(err.attempts.length, 10);
+  assert.equal(formatAttemptSummary(err.attempts).split('\n').length, 10);
   assert.equal(fake.stats.concurrentRejections, 0);
 });
 
@@ -235,18 +231,18 @@ test('v1.8.0: intermittent hangs that later succeed are not stopped early', asyn
   assert.equal(c.t.attempts[0].firstOpHang, false);
 });
 
-test('v1.8.0: early stop needs two distinct variants; Cancel still works on Continue trying', async () => {
-  const h = (n, variant, connectMs = 10) => ({ n, variant, connectMs, firstOpHang: true });
-  assert.equal(detectWedged([h(1, 'a'), h(2, 'a'), h(3, 'a')]), false);
-  assert.equal(detectWedged([h(1, 'a', 120), h(2, 'b'), h(3, 'a')]), true);
-  assert.equal(detectWedged([h(1, 'a'), h(2, 'b', 120), h(3, 'c')]), false);
-  const { t } = ble({ wedgeFn: () => true });
-  await assert.rejects(t.connect(), e => e.wedged);
-  const p = t.connect({ resume: true });
-  setTimeout(() => t.cancel(), 10);
-  await assert.rejects(p, e => e.cancelled);
+test('v1.8.1: three consecutive first-op hangs with fast reconnects do not stop the run', async () => {
+  const times = [157, 19, 35];
+  for (const hangs of [3, 5, 8]) {
+    const { fake, t } = ble({ wedgeFirstConnects: hangs });
+    connectTimes(fake, i => times[i - 1] || 20);
+    assert.equal(await t.connect(), true);
+    assert.equal(fake.stats.connects, hangs + 1);
+    assert.ok(t.attempts.slice(0, 3).every(a => a.firstOpHang));
+    assert.equal(t.attempts[hangs].ok, true);
+  }
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(html, /id="btn-continue-connect"[^>]*>Continue trying</);
+  assert.ok(!/btn-continue-connect|conn-wedge/.test(html));
   assert.match(html, /id="btn-copy-summary"/);
 });
 
@@ -350,7 +346,6 @@ test('v1.8.0: page wiring and download URL lifetime', () => {
   assert.equal((app.match(/revokeObjectURL/g) || []).length, 1);
   assert.match(app, /revokeObjectURL\(url\); a\.remove\(\); \}, 60000\)/);
   assert.match(app, /navigator\.storage\.persist\(\)/);
-  assert.ok(!/wedgeStop:\s*false/.test(app));
 });
 
 // ---------------- review fixes ----------------
@@ -399,30 +394,13 @@ test('v1.8.0 review: each O2 family has its own decoder', () => {
   assert.ok(csv.includes(',N/A,%,'));
 });
 
-test('v1.8.0 review: Dec 25 trace stops at attempt 3 and write-first is tried first', async () => {
-  const { variantStrategy } = require('../js/transport.js');
+test('v1.8.1: connect order is the v1.7.9 order, remembered winner first', () => {
+  const { VARIANTS } = require('../js/transport.js');
+  assert.deepEqual(new BleTransport({})._variantOrder().map(v => v.id), VARIANTS.map(v => v.id));
+  assert.equal(VARIANTS.findIndex(v => v.writeFirst), 5);
   const winner = 'fff1-s1500-nodiag-direct';
-  const store = { 'obd.bleVariant': winner };
-  const variantStore = { get: k => store[k] || null, set: (k, v) => { store[k] = v; } };
-  const order = new BleTransport({ variantStore })._variantOrder();
-  assert.equal(order[0].id, winner);
-  assert.deepEqual(order.slice(0, 3).map(variantStrategy), ['notify:fff1', 'notify:ffea', 'write-first']);
-  assert.equal(new Set(order.map(v => v.id)).size, 10);
-  const times = [122, 18, 24, 15];
-  const hist = times.map((ms, i) => ({ n: i + 1, variant: order[i].id, strategy: variantStrategy(order[i]), connectMs: ms, firstOpHang: true }));
-  assert.equal(detectWedged(hist.slice(0, 2)), false);
-  assert.equal(detectWedged(hist.slice(0, 3)), true);
-  const same = [1, 2, 3].map(n => ({ n, variant: 'v' + n, strategy: 'notify:fff1', connectMs: 10, firstOpHang: true }));
-  assert.equal(detectWedged(same), false, 'different ids on the same channel are not diverse');
-  const { fake, t } = ble({ wedgeFn: () => true }, { variantStore });
-  connectTimes(fake, i => times[i - 1] || 10);
-  await assert.rejects(t.connect(), e => e.wedged && e.attempts.length === 3);
-  assert.equal(t.attempts[2].strategy, 'write-first');
-  assert.equal(store['obd.bleVariant'], winner);
-  const wf = order[2].id;
-  const o2 = new BleTransport({ variantStore: { get: () => wf, set() {} } })._variantOrder();
-  assert.equal(o2[0].id, wf);
-  assert.equal(new Set(o2.slice(0, 3).map(variantStrategy)).size, 3);
+  const order = new BleTransport({ variantStore: { get: () => winner, set() {} } })._variantOrder();
+  assert.deepEqual(order.map(v => v.id), [winner].concat(VARIANTS.map(v => v.id).filter(id => id !== winner)));
 });
 
 test('v1.8.0 review: import uses one transaction per session and skips existing snapshots', async () => {
