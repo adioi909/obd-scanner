@@ -17,6 +17,11 @@ async function setup(fakeOpts, tOpts, viaRequest) {
   } else { t.device = fake.device; t.name = fake.device.name; }
   return { fake, t, logs };
 }
+// v1.8.0: a reconnect that takes a realistic time is a real reset, so the wedged-link early stop does not apply.
+function realReconnect(fake, ms = 60) {
+  const orig = fake.device.gatt.connect;
+  fake.device.gatt.connect = function () { return new Promise(r => setTimeout(r, ms)).then(() => orig.call(this)); };
+}
 const ids = (list) => list.map(c => shortUuid(c.uuid));
 const txCmds = (logs) => logs.filter(l => /^tx: (\(bare CR\)|AT[A-Z0-9@]*|0100)$/.test(l));
 
@@ -227,11 +232,12 @@ test('v1.4: fff1 startNotifications always hangs, ffea works -> first attempt su
   assert.equal(fake.stats.concurrentRejections, 0);
 });
 
-test('v1.5: notify only works after a first write -> the write-first variant (attempt 6) wins (listener, ATZ write, then startNotifications)', async () => {
+test('v1.5: notify only works after a first write -> the write-first variant (attempt 3 since v1.8.0) wins (listener, ATZ write, then startNotifications)', async () => {
   const onStatus = [];
   const { fake, t, logs } = await setup({ notifyOnlyAfterWrite: true, mock: { latency: 2 } }, Object.assign({ onStatus: (m) => onStatus.push(m) }, FASTPLAN));
+  realReconnect(fake);
   await t.connect();
-  assert.equal(t.stats.recoveries, 5, 'five failed attempts, the sixth variant is write-first');
+  assert.equal(t.stats.recoveries, 2, 'two failed attempts, the third variant is write-first');
   assert.ok(ids(t.subscribed).includes('ffea') || ids(t.subscribed).includes('fff1'));
   assert.ok(logs.some(l => /Write-first: listeners attached; writing ATZ before startNotifications/.test(l)));
   const iW = logs.findIndex(l => /write-first ATZ/.test(l));
@@ -247,6 +253,7 @@ test('v1.5: notify only works after a first write -> the write-first variant (at
 
 test('v1.5: every startNotifications hangs -> maxAttempts reconnects, then a fatal error with troubleshooting advice', async () => {
   const { fake, t } = await setup({ hangAllStartNotifications: true }, Object.assign({ maxAttempts: 4 }, FASTPLAN));
+  realReconnect(fake);
   await assert.rejects(t.connect(), (e) => e.fatal === true && /after 4 attempts/.test(e.message) && /force-stop other OBD apps/.test(e.message) && /unpair "OBDII"/.test(e.message) && /Forget and re-pick/.test(e.message));
   assert.equal(t.stats.recoveries, 3);
   assert.equal(fake.stats.concurrentRejections, 0);
@@ -305,7 +312,8 @@ const RETRYBLE = { notifyTimeout: 40, writeTimeout: 60, opTimeout: 40, reconnect
 test('v1.5: default variant table varies settle, order, discovery and diagnostics', () => {
   const t = new BleTransport({});
   const plans = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => t._planFor(n));
-  assert.deepEqual(plans.slice(0, 3).map(p => p.settle), [400, 1500, 3000]);
+  assert.deepEqual(plans.slice(0, 3).map(p => p.settle), [400, 1500, 1500]); // v1.8.0: write-first moved to attempt 3
+  assert.ok(plans[2].writeFirst);
   assert.ok(new Set(plans.map(p => p.variant.order)).size === 2, 'alternates ffea / fff1 first');
   assert.ok(plans.some(p => p.direct) && plans.some(p => !p.direct), 'direct getPrimaryService and enumeration both used');
   assert.ok(plans.some(p => p.diag) && plans.some(p => !p.diag), 'diagnostics on and off both used');
@@ -318,6 +326,7 @@ test('v1.5: default variant table varies settle, order, discovery and diagnostic
 test('v1.5: first 3 connections wedge on the first post-discovery op -> attempt 4 succeeds, never gives up at 3, no concurrent ops', async () => {
   const statuses = [];
   const { fake, t, logs } = await setup({ wedgeFirstConnects: 3, mock: { latency: 2 } }, Object.assign({ onStatus: (m) => statuses.push(m), variantStore: memStore() }, RETRYBLE));
+  realReconnect(fake);
   await t.connect();
   assert.equal(fake.stats.connects, 4);
   assert.equal(t.stats.recoveries, 3);
@@ -339,6 +348,7 @@ test('v1.5: random wedging (seeded, p=0.5) -> connects within the attempt budget
   let failures = 0, totalConnects = 0;
   for (let seed = 1; seed <= 15; seed++) {
     const { fake, t } = await setup({ wedgeProbability: 0.5, seed, mock: { latency: 1 } }, Object.assign({ postConnectDelay: 0, maxAttempts: 12 }, RETRYBLE, { diagnostics: false }));
+    realReconnect(fake);
     try { await t.connect(); totalConnects += fake.stats.connects; assert.equal(fake.stats.concurrentRejections, 0); }
     catch (e) { failures++; }
   }
@@ -348,6 +358,7 @@ test('v1.5: random wedging (seeded, p=0.5) -> connects within the attempt budget
 
 test('v1.5: gives up only after maxAttempts (fatal, with advice), link marked dead', async () => {
   const { fake, t, logs } = await setup({ wedgeFn: () => true }, Object.assign({ maxAttempts: 5, postConnectDelay: 0 }, RETRYBLE));
+  realReconnect(fake);
   await assert.rejects(t.connect(), (e) => e.fatal === true && /after 5 attempts/.test(e.message) && /force-stop other OBD apps/.test(e.message));
   assert.equal(fake.stats.connects, 5);
   assert.ok(logs.some(l => /Attempt 5\/5 FAILED/.test(l)));
@@ -356,6 +367,7 @@ test('v1.5: gives up only after maxAttempts (fatal, with advice), link marked de
 
 test('v1.5: total time budget stops the retries early', async () => {
   const { fake, t, logs } = await setup({ wedgeFn: () => true }, Object.assign({ maxAttempts: 50, totalBudget: 150, postConnectDelay: 0 }, RETRYBLE));
+  realReconnect(fake);
   await assert.rejects(t.connect(), (e) => e.fatal === true);
   assert.ok(fake.stats.connects >= 2 && fake.stats.connects < 50, 'connects=' + fake.stats.connects);
   assert.ok(logs.some(l => /time budget/.test(l)));

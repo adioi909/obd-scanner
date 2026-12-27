@@ -125,15 +125,24 @@
     var timeout = o.timeout || this._opt('opTimeout', 4000);
     var delays = this._opt('busyDelays', [150, 300, 600, 1000, 1500]);
     var busy = 0, t0 = Date.now();
+    var trace = this._trace, opIndex = -1;
+    if (trace && trace.discovered) {
+      var diagOp = /^(getDescriptors|getDescriptor|readValue)/.test(label);
+      opIndex = trace.realOps;
+      if (!diagOp) trace.realOps++;
+    }
     for (;;) {
       if (!o.quiet) this.log('info', 'GATT ' + label + ' ...');
       try {
         var work = Promise.resolve().then(fn);
         var v = await withTimeout(this._cancelP ? Promise.race([work, this._cancelP]) : work, timeout, label);
+        if (trace && label === 'gatt.connect') trace.connectMs = Date.now() - t0;
+        if (trace && /^getPrimaryService/.test(label)) trace.discoveryMs = (trace.discoveryMs || 0) + (Date.now() - t0);
         if (!o.quiet) this.log('info', 'GATT ' + label + ' OK (' + (Date.now() - t0) + 'ms)');
         return v;
       } catch (e) {
         if (e && e.cancelled) throw e;
+        if (e && e.timeout && trace) { trace.hungOp = label; trace.firstOpHang = opIndex === 0; }
         if (e && e.timeout) { this._poisoned = true; this.log('warn', 'GATT ' + label + ' HUNG (' + timeout + 'ms) -> link poisoned, will reconnect'); throw e; }
         if (isBusyError(e)) {
           if (busy < delays.length) {
@@ -195,6 +204,19 @@
   BleTransport.prototype._loadWinner = function () { try { var st = this._variantStore(); return st ? st.get(VARIANT_KEY) : null; } catch (e) { return null; } };
   BleTransport.prototype._saveWinner = function (id) { try { var st = this._variantStore(); if (st) st.set(VARIANT_KEY, id); } catch (e) { /* ignore */ } };
 
+  /** v1.8.0: the strategy a variant uses for its first GATT operation. */
+  function variantStrategy(v) { return v.writeFirst ? 'write-first' : 'notify:' + v.order; }
+  /** Keep attempt 1 (the remembered winner, if any), then try a different strategy on attempt 2 and write-first on attempt 3. */
+  function diversifyOrder(list) {
+    var rest = list.slice(1), head = [list[0]];
+    function take(pred) { var i = rest.findIndex(pred); if (i >= 0) head.push(rest.splice(i, 1)[0]); }
+    var s0 = variantStrategy(head[0]);
+    take(function (v) { return !v.writeFirst && variantStrategy(v) !== s0; });
+    if (s0 !== 'write-first') take(function (v) { return v.writeFirst; });
+    else take(function (v) { return !v.writeFirst && variantStrategy(v) !== variantStrategy(head[1]); });
+    return head.concat(rest);
+  }
+
   /** Variant order for this connect: the remembered winner first (if still in the table), then the table order. */
   BleTransport.prototype._variantOrder = function () {
     if (this._order) return this._order;
@@ -202,6 +224,7 @@
     var win = this._winnerId || this._loadWinner();
     var first = win ? table.filter(function (v) { return v.id === win; })[0] : null;
     this._order = first ? [first].concat(table.filter(function (v) { return v !== first; })) : table.slice();
+    if (!this.opts.variantTable) this._order = diversifyOrder(this._order);
     return this._order;
   };
 
@@ -241,25 +264,58 @@
     return fixed != null ? fixed : RECONNECT_WAITS[Math.min(n - 1, RECONNECT_WAITS.length - 1)];
   };
 
+  var WEDGE_TEXT = 'Android\'s Bluetooth link looks stuck. Toggle Bluetooth off for 5 seconds and back on, or unplug and replug the OBD dongle. Force-stop Car Scanner / Torque if they are installed. Then connect again.';
+  /**
+   * v1.8.0: three consecutive attempts that each hung on the first GATT operation after discovery, where every
+   * reconnect in that run came back almost instantly, and at least two different variants failed.
+   */
+  function detectWedged(history, opts) {
+    opts = opts || {};
+    var need = opts.count || 3, fastMs = opts.fastMs || 55;
+    if (!history || history.length < need) return false;
+    var run = history.slice(-need), variants = {};
+    for (var i = 0; i < run.length; i++) {
+      var h = run[i];
+      if (!h.firstOpHang) return false;
+      if (h.n > 1 && !(h.connectMs != null && h.connectMs < fastMs)) return false;
+      variants[h.strategy || h.variant] = true;
+    }
+    return Object.keys(variants).length >= 2;
+  }
+  function formatAttemptSummary(history) {
+    return (history || []).map(function (h) {
+      return h.n + '. ' + h.variant + ' | connect ' + (h.connectMs != null ? h.connectMs + 'ms' : '?') +
+        ' | discovery ' + (h.discoveryMs != null ? h.discoveryMs + 'ms' : '?') + ' | ' + (h.ok ? 'OK' : (h.hungOp ? 'HUNG ' + h.hungOp : 'FAILED ' + (h.error || '')));
+    }).join('\n');
+  }
+
   /**
    * Persistent connect. Keeps reconnecting (up to maxAttempts, default 10, or totalBudget ms, default 90s) with the next
    * variant each time; the first attempt that gets a subscription wins and is remembered. Cancel() aborts it.
    */
-  BleTransport.prototype.connect = function () {
+  BleTransport.prototype.connect = function (copts) {
     var self = this;
+    copts = copts || {};
     if (!this.device) return Promise.reject(new Error('No device selected'));
     return this._exclusive(async function () {
       var max = self._opt('maxAttempts', 10), budget = self._opt('totalBudget', 90000);
+      var resume = !!(copts.resume && self._resumeAt);
+      var startAt = resume ? self._resumeAt : 0;
+      var wedgeOn = self._opt('wedgeStop', true) && !resume;
+      self._resumeAt = 0;
+      if (!resume) self.attempts = [];
       self._cancelled = false; self._order = null; self._partialHang = null; self._dead = false;
+      if (resume) self._poisoned = false;
       self._cancelP = new Promise(function (resolve, reject) { self._cancelReject = reject; });
       self._cancelP.catch(noop);
       var t0 = Date.now(), lastErr = null, stored = self._loadWinner();
       self.log('info', 'Connecting GATT to ' + self.name + ' (' + (self.device.id || '') + '): up to ' + max + ' attempts / ~' + Math.round(budget / 1000) + 's, Cancel stops it' +
         (stored ? '; remembered winning variant "' + stored + '" is tried first' : ''));
       try {
-        for (var n = 0; n < max; n++) {
+        if (resume) self.log('info', 'Continue trying from attempt ' + (startAt + 1) + '/' + max + ' (early stop off for this run)');
+        for (var n = startAt; n < max; n++) {
           if (self._cancelled) throw self._cancelError();
-          if (n > 0 && Date.now() - t0 > budget) { self.log('warn', 'Connect time budget (' + budget + 'ms) used up after ' + n + ' attempts'); break; }
+          if (n > startAt && Date.now() - t0 > budget) { self.log('warn', 'Connect time budget (' + budget + 'ms) used up after ' + n + ' attempts'); break; }
           var plan = self._planFor(n), tag = 'Attempt ' + (n + 1) + '/' + max;
           self.attempt = { n: n + 1, max: max, variant: plan.variant.id };
           self.onStatus('Connecting… attempt ' + (n + 1) + '/' + max + ' (' + plan.variant.id + ')');
@@ -275,26 +331,44 @@
           var ta = Date.now();
           self.log('info', tag + ' variant "' + plan.variant.id + '": order ' + plan.variant.order + ' first, settle ' + (self.opts.postConnectDelay != null ? self.opts.postConnectDelay : plan.settle) + 'ms, discovery ' + (plan.direct ? 'direct getPrimaryService(fff0)' : 'getPrimaryServices()') +
             ', diagnostics ' + (plan.diag ? 'on' : 'off') + (plan.writeFirst ? ', write-first' : '') + ', hang timeout ' + plan.timeout + 'ms');
+          var locked = String(self._opt('notifyChar', 'auto')).toLowerCase();
+          var strategy = (!plan.writeFirst && locked !== 'auto') ? 'notify:' + locked : variantStrategy(plan.variant);
+          var tr = self._trace = { n: n + 1, variant: plan.variant.id, strategy: strategy, connectMs: null, discoveryMs: null, hungOp: null, firstOpHang: false, realOps: 0, discovered: false };
+          self.attempts.push(tr);
           try {
             await self._setup(plan);
+            tr.ok = true; self._trace = null;
             self._recovering = false; self._expectDisc = false;
             self._winnerId = plan.variant.id; self._order = null; self._saveWinner(plan.variant.id);
             self.log('info', tag + ' OK in ' + (Date.now() - ta) + 'ms (' + (Date.now() - t0) + 'ms total); remembered variant "' + plan.variant.id + '" as the winner');
             return true;
           } catch (e) {
+            self._trace = null; tr.error = e.message;
             if (e.cancelled || e.noRecover || e.fatal) throw e;
             lastErr = e.message; self._lastErr = e.message;
             self.log('warn', tag + ' FAILED after ' + (Date.now() - ta) + 'ms: ' + e.message);
+            if (wedgeOn && n + 1 < max && detectWedged(self.attempts, { fastMs: self._opt('wedgeFastMs', 55) })) {
+              self._dead = true; self._poisoned = true; self._recovering = false; self._expectDisc = true;
+              self._resumeAt = n + 1;
+              try { if (self.device && self.device.gatt) self.device.gatt.disconnect(); } catch (x) { /* ignore */ }
+              self.log('warn', 'Stopped early after ' + (n + 1) + ' attempts: the link looks wedged. Attempt summary:\n' + formatAttemptSummary(self.attempts));
+              var we = fatalError('Stopped after ' + (n + 1) + ' attempts. ' + WEDGE_TEXT);
+              we.wedged = true; we.attempts = self.attempts.slice();
+              throw we;
+            }
           }
         }
         self._dead = true; self._poisoned = true; self._recovering = false; self._expectDisc = true;
         try { if (self.device && self.device.gatt) self.device.gatt.disconnect(); } catch (e) { /* ignore */ }
-        throw fatalError('Could not establish a working Bluetooth GATT link after ' + (self.attempt ? self.attempt.n : max) + ' attempts / ' + Math.round((Date.now() - t0) / 1000) + 's (' + lastErr + '). ' + HELP_TEXT);
+        self.log('warn', 'Attempt summary:\n' + formatAttemptSummary(self.attempts));
+        var fe = fatalError('Could not establish a working Bluetooth GATT link after ' + (self.attempt ? self.attempt.n : max) + ' attempts / ' + Math.round((Date.now() - t0) / 1000) + 's (' + lastErr + '). ' + HELP_TEXT);
+        fe.attempts = self.attempts.slice();
+        throw fe;
       } catch (e) {
         self._recovering = false;
         if (e.cancelled) { self._expectDisc = true; try { if (self.device && self.device.gatt) self.device.gatt.disconnect(); } catch (x) { /* ignore */ } }
         throw e;
-      } finally { self._cancelP = null; self._cancelReject = null; }
+      } finally { self._cancelP = null; self._cancelReject = null; self._trace = null; }
     });
   };
 
@@ -388,6 +462,7 @@
     this.log('info', 'Using ' + found.label + ' write=' + this.writeChar.uuid + ' [' + this.writeModeLabel() + '; write=' + !!wp.write + ' writeWithoutResponse=' + !!wp.writeWithoutResponse + ']' +
       ' notify order=[' + list.map(function (c) { return shortUuid(c.uuid); }).join(', ') + '] plan="' + plan.name + '"');
 
+    if (this._trace) this._trace.discovered = true;
     if (plan.writeFirst) {
       list.forEach(function (c) { self._attachListener(c); });
       this.log('info', 'Write-first: listeners attached; writing ATZ before startNotifications (some clones only enable notify after the first write)');
@@ -1059,7 +1134,7 @@
     this.abortPending('CANCELLED');
   };
 
-  var api = { BleTransport: BleTransport, MockTransport: MockTransport, ElmSession: ElmSession, BLE_PROFILES: BLE_PROFILES, OPTIONAL_SERVICES: OPTIONAL_SERVICES, withTimeout: withTimeout, VARIANTS: VARIANTS, formatBytes: formatBytes, shortUuid: shortUuid, uuid16: uuid16, isBusyError: isBusyError };
+  var api = { BleTransport: BleTransport, MockTransport: MockTransport, ElmSession: ElmSession, BLE_PROFILES: BLE_PROFILES, OPTIONAL_SERVICES: OPTIONAL_SERVICES, withTimeout: withTimeout, VARIANTS: VARIANTS, formatBytes: formatBytes, shortUuid: shortUuid, uuid16: uuid16, isBusyError: isBusyError, detectWedged: detectWedged, variantStrategy: variantStrategy, formatAttemptSummary: formatAttemptSummary, WEDGE_TEXT: WEDGE_TEXT };
 
   if (isNode) module.exports = api; else root.Transport = api;
 })(this);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
-<title>OBD Scanner v1.7.9</title>
+<title>OBD Scanner v1.8.0</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon.svg">
@@ -13,13 +13,15 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">OBD<span>Scanner</span><small class="ver" id="app-ver">v1.7.9</small> <a class="help-link" href="manual.html" target="_blank" rel="noopener">Help</a></div>
+  <div class="brand">OBD<span>Scanner</span><small class="ver" id="app-ver">v1.8.0</small> <a class="help-link" href="manual.html" target="_blank" rel="noopener">Help</a></div>
   <div id="status" class="pill off" role="status">Disconnected</div>
 </header>
 <div id="dirty-banner" class="banner hidden" role="alert">
   <div><b>Adapter settings changed from the Console</b> (<span id="dirty-cmds" class="mono"></span>). Replies may not parse the way the app expects. Tap <b>Re-run init</b>; Live also re-syncs the key settings before it polls again.</div>
   <button id="btn-dirty-reinit" class="btn small">Re-run init</button>
 </div>
+
+<div id="db-blocked" class="banner hidden" role="alert"><div><b>Close other OBD Scanner tabs to finish updating.</b> Your recordings are safe. Saving resumes once the other tab is closed.</div></div>
 
 <main>
   <!-- CONNECT -->
@@ -45,7 +47,13 @@
       <button id="btn-cancel-connect" class="btn big danger full">Cancel</button>
     </div>
     <div id="conn-help" class="card warn hidden">
-      <b>Couldn't get a working Bluetooth link.</b> Force-stop other OBD apps (Car Scanner / Torque, including "work in background"), toggle Bluetooth off and on, and unpair <b>OBDII</b> in Android Bluetooth settings if it is listed. Then tap <b>Forget and re-pick device</b>, and Connect dongle again. Watch for a pairing prompt on the phone. Then open Console and Copy log.
+      <div id="conn-wedge" class="hidden"><b>Stopped early: the Bluetooth link looks stuck.</b> Toggle Bluetooth off for 5 seconds and back on, or unplug and replug the OBD dongle. Force-stop Car Scanner / Torque if they are installed, then connect again. Or tap <b>Continue trying</b> to run the remaining attempts.</div>
+      <div id="conn-help-text"><b>Couldn't get a working Bluetooth link.</b> Force-stop other OBD apps (Car Scanner / Torque, including "work in background"), toggle Bluetooth off and on, and unpair <b>OBDII</b> in Android Bluetooth settings if it is listed. Then tap <b>Forget and re-pick device</b>, and Connect dongle again. Watch for a pairing prompt on the phone. Then open Console and Copy log.</div>
+      <pre id="conn-summary" class="probe-summary hidden"></pre>
+      <div class="btn-row">
+        <button id="btn-continue-connect" class="btn primary grow hidden">Continue trying</button>
+        <button id="btn-copy-summary" class="btn grow hidden">Copy summary</button>
+      </div>
     </div>
     <div class="card">
       <h2>Vehicle</h2>
@@ -81,6 +89,7 @@
       </label>
       <label class="row">Multi-PID requests (faster on CAN)<input type="checkbox" id="s-multi"></label>
       <label class="row">Fast response (append "1")<input type="checkbox" id="s-fast"></label>
+      <label class="row"><span>Remind me to unplug the dongle<br><small class="hint">Active while Live is running</small></span><input type="checkbox" id="s-unplug"></label>
       <label class="row">BLE write mode
         <select id="s-write"><option value="auto">Auto</option><option value="without">Without response</option><option value="with">With response</option></select>
       </label>
@@ -118,6 +127,15 @@
       <p id="live-map-note" class="hint">Location is saved only while Record is on. Tiles need a signal; the track is kept on the phone.</p>
     </div>
     <div id="tiles" class="tiles"></div>
+    <div id="metrics" class="card" style="margin-top:12px">
+      <h2>Calculated</h2>
+      <div class="metrics">
+        <div class="metric"><div class="lbl">Est. MPG</div><div class="mval" id="m-mpg">—</div><div class="msub" id="m-mpg-sub">Needs speed and MAF or fuel rate</div></div>
+        <div class="metric" id="m-trim-box"><div class="lbl">Fuel trim B1</div><div class="mval" id="m-trim">—</div><div class="msub" id="m-trim-sub">Needs STFT B1 and LTFT B1</div></div>
+        <div class="metric"><div class="lbl">0–60 mph</div><div class="mval" id="m-060">—</div><div class="msub" id="m-060-sub">Arms after 2 s stopped</div></div>
+      </div>
+      <label class="row">Also poll the sensors these need<input type="checkbox" id="metric-sensors"></label>
+    </div>
   </section>
 
   <!-- CODES -->
@@ -127,17 +145,32 @@
         <button id="btn-read-dtc" class="btn primary big grow">Read codes</button>
         <button id="btn-freeze" class="btn big grow">Freeze frame</button>
       </div>
+      <button id="btn-snapshot" class="btn big full">Diagnostic snapshot</button>
       <button id="btn-clear-dtc" class="btn danger big full">Clear codes / reset MIL</button>
       <div id="mil-line" class="mil"></div>
     </div>
+    <div id="snap-progress" class="card mono hidden"></div>
+    <div id="readiness" class="card hidden"></div>
     <div id="dtc-lists"></div>
     <div id="freeze" class="card hidden"></div>
+    <div id="snapshots"></div>
   </section>
 
   <!-- LOGS -->
   <section id="view-logs" class="view">
     <div id="session-detail" class="hidden"></div>
-    <div id="session-list"></div>
+    <div id="session-list">
+      <div id="backup-card" class="card">
+        <h2>Backup</h2>
+        <div class="btn-row">
+          <button id="btn-export-all" class="btn primary grow">Export all</button>
+          <button id="btn-import" class="btn grow">Import backup</button>
+          <input type="file" id="import-file" accept=".json,application/json" class="hidden">
+        </div>
+        <p id="storage-status" class="hint">Checking storage…</p>
+      </div>
+      <div id="session-items"></div>
+    </div>
   </section>
 
   <!-- PROFILES -->
@@ -227,6 +260,10 @@
   </form>
 </dialog>
 <div id="toast" class="toast"></div>
+<div id="unplug-toast" class="unplug hidden" role="alert">
+  <span>Engine looks off. Remember to unplug the OBD dongle.</span>
+  <button id="btn-unplug-dismiss" class="btn small">Dismiss</button>
+</div>
 
 <script src="js/elm.js"></script>
 <script src="js/pids.js"></script>
@@ -237,6 +274,7 @@
 <script src="js/lab.js"></script>
 <script src="js/obd.js"></script>
 <script src="js/storage.js"></script>
+<script src="js/v180.js"></script>
 <script src="js/chart.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="js/drive.js"></script>

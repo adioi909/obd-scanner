@@ -1,7 +1,7 @@
 /* UI controller. */
 (function () {
   'use strict';
-  var APP_VERSION = 'v1.7.9';
+  var APP_VERSION = 'v1.8.0';
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
 
@@ -57,7 +57,8 @@
     document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.toggle('active', x.dataset.view === v); });
     document.querySelectorAll('.view').forEach(function (x) { x.classList.toggle('active', x.id === 'view-' + v); });
     if (v === 'console') scheduleConsole();
-    if (v === 'logs') renderSessions();
+    if (v === 'logs') { renderSessions(); renderStorageStatus(); }
+    if (v === 'codes') renderSnapshots();
     if (v === 'profiles') renderProfiles();
     if (v === 'live') { renderTiles(); if (liveMap && liveMap.map) setTimeout(function () { liveMap.map.invalidateSize(); }, 60); }
     window.scrollTo(0, 0);
@@ -66,11 +67,12 @@
   // ---------------- Settings ----------------
   function bindSettings() {
     $('#s-units').value = settings.units; $('#s-proto').value = settings.protocol;
-    $('#s-multi').checked = settings.multiPid; $('#s-fast').checked = settings.fastResponse;
+    $('#s-multi').checked = settings.multiPid; $('#s-fast').checked = settings.fastResponse; $('#s-unplug').checked = settings.unplugReminder !== false;
     $('#s-write').value = settings.writeMode; $('#s-notify').value = settings.notifyChar || 'auto'; $('#s-timeout').value = settings.timeout; $('#s-cvtst').value = settings.cvtSt || 'FF';
     var save = function () {
       settings.units = $('#s-units').value; settings.protocol = $('#s-proto').value;
-      settings.multiPid = $('#s-multi').checked; settings.fastResponse = $('#s-fast').checked;
+      settings.multiPid = $('#s-multi').checked; settings.fastResponse = $('#s-fast').checked; settings.unplugReminder = $('#s-unplug').checked;
+      if (!settings.unplugReminder) $('#unplug-toast').classList.add('hidden');
       settings.writeMode = $('#s-write').value; settings.notifyChar = $('#s-notify').value; settings.timeout = Math.max(500, +$('#s-timeout').value || 2500);
       settings.cvtSt = OBD.normSt($('#s-cvtst').value); $('#s-cvtst').value = settings.cvtSt;
       Store.saveSettings(settings);
@@ -79,13 +81,40 @@
       if (state.obd) { state.obd.opts.pidTimeout = settings.timeout; state.obd.enhancedSt = settings.cvtSt; }
       renderTiles();
     };
-    ['#s-units', '#s-proto', '#s-multi', '#s-fast', '#s-write', '#s-notify', '#s-timeout', '#s-cvtst'].forEach(function (id) { $(id).addEventListener('change', save); });
+    ['#s-units', '#s-proto', '#s-multi', '#s-fast', '#s-write', '#s-notify', '#s-timeout', '#s-cvtst', '#s-unplug'].forEach(function (id) { $(id).addEventListener('change', save); });
   }
 
   // ---------------- Connect ----------------
   if (!Transport.BleTransport.isSupported()) $('#bt-warning').classList.remove('hidden');
 
-  async function connect(kind, acceptAll) {
+  var failedTransport = null, attemptSummary = '';
+  function showConnHelp(e, t) {
+    var wedged = !!(e && e.wedged);
+    $('#conn-wedge').classList.toggle('hidden', !wedged);
+    $('#conn-help-text').classList.toggle('hidden', wedged);
+    failedTransport = wedged ? t : null;
+    $('#btn-continue-connect').classList.toggle('hidden', !wedged);
+    var hist = (e && e.attempts) || (t && t.attempts) || [];
+    attemptSummary = hist.length ? 'OBD Scanner ' + APP_VERSION + ' connect attempts ' + new Date().toISOString() + '\n' + Transport.formatAttemptSummary(hist) : '';
+    $('#conn-summary').textContent = attemptSummary;
+    $('#conn-summary').classList.toggle('hidden', !attemptSummary);
+    $('#btn-copy-summary').classList.toggle('hidden', !attemptSummary);
+    $('#conn-help').classList.remove('hidden');
+  }
+  $('#btn-continue-connect').onclick = function () {
+    var t = failedTransport; if (!t || state.connecting) return;
+    failedTransport = null;
+    connect('ble', false, t);
+  };
+  $('#btn-copy-summary').onclick = async function () {
+    if (!attemptSummary) return;
+    try { await navigator.clipboard.writeText(attemptSummary); toast('Summary copied'); }
+    catch (e) { downloadBlob(new Blob([attemptSummary], { type: 'text/plain' }), 'obd-connect-summary.txt'); toast('Summary downloaded'); }
+  };
+
+  async function connect(kind, acceptAll, resumeT) {
+    if (state.snapping) { toast('Wait for the snapshot to finish'); return; }
+    failedTransport = null;
     if (state.connected) await disconnect();
     else if (state.transport) {
       // Link was lost or a previous attempt failed: drop leftover GATT/listeners before a new connect.
@@ -99,7 +128,8 @@
     }
     var t;
     try {
-      if (kind === 'mock') t = new Transport.MockTransport({ log: log });
+      if (resumeT) t = resumeT;
+      else if (kind === 'mock') t = new Transport.MockTransport({ log: log });
       else {
         if (!Transport.BleTransport.isSupported()) { toast('Web Bluetooth not available here. Use Chrome on Android.'); return; }
         t = new Transport.BleTransport({ log: log, writeMode: settings.writeMode, notifyChar: settings.notifyChar, onStatus: function (m) { setStatus('busy', m); var pt = $('#conn-progress-text'); if (pt) pt.textContent = m; } });
@@ -108,7 +138,7 @@
       }
       setStatus('busy', 'Connecting…');
       if (t.kind === 'ble') { state.connecting = t; $('#conn-progress-text').textContent = 'Connecting…'; $('#conn-progress').classList.remove('hidden'); $('#conn-help').classList.add('hidden'); }
-      await t.connect();
+      await t.connect(resumeT ? { resume: true } : undefined);
     } catch (e) {
       log('warn', 'Connect failed: ' + (e && e.message));
       var userCancelled = e && (e.name === 'NotFoundError' || e.cancelled);
@@ -116,7 +146,7 @@
       state.connecting = null; $('#conn-progress').classList.add('hidden');
       if (t && t.disconnect && t.device) { try { await t.disconnect(); } catch (x) { /* ignore */ } }
       if (e && e.cancelled) toast('Connect cancelled', 3000);
-      else if (!userCancelled) { $('#conn-help').classList.remove('hidden'); toast('Connect failed: ' + (e && e.message), 8000); }
+      else if (!userCancelled) { showConnHelp(e, t); toast('Connect failed: ' + (e && e.message), 8000); }
       return;
     }
     state.connecting = null; $('#conn-progress').classList.add('hidden');
@@ -126,6 +156,7 @@
     state.session = new Transport.ElmSession(t, { log: log, timeout: settings.timeout, drainLateMs: 1000 });
     state.obd = new OBD.Obd(state.session, { log: log, multiPid: settings.multiPid, fastResponse: settings.fastResponse, pidTimeout: settings.timeout, enhancedSt: settings.cvtSt });
     state.connected = true;
+    resetConnectionMetrics();
     var bleLabel = t.kind === 'mock' ? 'Simulated' : (t.name + ' · ' + (t.profileName || '') + (t.subscribed && t.subscribed.length ? ' · ntf ' + t.subscribed.map(function (c) { return Transport.shortUuid(c.uuid); }).join('+') : ''));
     $('#i-ble').textContent = bleLabel;
     $('#btn-disconnect').classList.remove('hidden'); $('#btn-reinit').classList.remove('hidden');
@@ -163,8 +194,9 @@
     $('#i-sup').textContent = sup.length + ' (' + sup.filter(function (p) { return PIDS.get(p); }).length + ' in library)';
     var vin = await o.readVin();
     state.vin = vin; $('#i-vin').textContent = vin || 'not reported';
-    var mon = await o.readMonitor();
-    $('#i-mil').textContent = mon ? ((mon.mil ? 'MIL ON' : 'MIL off') + ' · ' + mon.count + ' stored') : '--';
+    var rd = await V180.readReadiness(o);
+    $('#i-mil').textContent = rd ? ((rd.mil ? 'MIL ON' : 'MIL off') + ' · ' + rd.dtcCount + ' stored') : '--';
+    renderReadiness(rd);
     var ntf = state.transport.activeNotifyUuid ? (' · RX ' + Transport.shortUuid(state.transport.activeNotifyUuid)) : '';
     setStatus('on', (state.transport.kind === 'mock' ? 'Demo · ' : '') + (state.transport.name || 'Connected') + ntf);
     log('info', 'Init complete' + (state.transport.activeNotifyUuid ? ' (RX on ' + state.transport.activeNotifyUuid + ', ' + (state.transport.writeModeLabel ? state.transport.writeModeLabel() : '') + ')' : ''));
@@ -176,6 +208,8 @@
   function onLinkLost() {
     if (!state.connected) return;
     state.connected = false;
+    unplug = V180.createUnplugReminder();
+    $('#unplug-toast').classList.add('hidden');
     stopLive();
     if (state.session) { try { state.session.clearQueue(); } catch (e) { /* ignore */ } }
     var t = state.transport;
@@ -191,6 +225,8 @@
   async function disconnect() {
     await stopLive();
     var t = state.transport; state.connected = false;
+    unplug = V180.createUnplugReminder();
+    $('#unplug-toast').classList.add('hidden');
     if (state.session) state.session.clearQueue();
     if (t) { t.onDisconnect = function () {}; try { await t.disconnect(); } catch (e) { /* ignore */ } }
     state.transport = state.session = state.obd = null;
@@ -204,6 +240,7 @@
   $('#btn-mock').onclick = function () { connect('mock'); };
   $('#btn-disconnect').onclick = disconnect;
   $('#btn-forget').onclick = async function () {
+    failedTransport = null; $('#btn-continue-connect').classList.add('hidden');
     await disconnect();
     var n = 0;
     try {
@@ -217,16 +254,16 @@
     setStatus('off', 'Disconnected');
     toast(n ? 'Forgot ' + n + ' saved device(s). Tap Connect dongle and pick OBDII again.' : 'No saved device to forget here. If OBDII is listed in Android Bluetooth settings, unpair it, then Connect.', 7000);
   };
-  $('#btn-reinit').onclick = function () { if (state.connected) initElm(); };
+  $('#btn-reinit').onclick = function () { if (state.connected && !state.snapping) initElm(); };
 
-  function requireConn() { if (state.probing || state.labBusy) { toast('Wait for the current test to finish'); return false; } if (!state.connected) { toast('Connect the dongle first (or use Demo mode)'); return false; } return true; }
+  function requireConn() { if (state.snapping) { toast('Wait for the snapshot to finish'); return false; } if (state.probing || state.labBusy) { toast('Wait for the current test to finish'); return false; } if (!state.connected) { toast('Connect the dongle first (or use Demo mode)'); return false; } return true; }
 
   // ---------------- Profiles ----------------
   function activeProfile() { return profiles.find(function (p) { return p.id === settings.activeProfile; }) || profiles[0]; }
 
   function renderProfileSelect() {
     var sel = $('#live-profile');
-    sel.innerHTML = profiles.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + ' (' + p.pids.length + ')</option>'; }).join('');
+    sel.innerHTML = profiles.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + (p.vehicleLabel ? ' · ' + esc(p.vehicleLabel) : '') + ' (' + p.pids.length + ')</option>'; }).join('');
     var a = activeProfile(); if (a) sel.value = a.id;
   }
   function enhNS() { return (state.obd && state.obd.enhancedNS) || {}; }
@@ -246,12 +283,22 @@
     var n = (state.connected && state.supported) ? recordAllList().length : 0;
     lbl.textContent = n ? ('Record all sensors (' + n + ')') : 'Record all sensors';
   }
+  function slowPids() { var p = activeProfile(); return (p && Array.isArray(p.slowPids)) ? p.slowPids : []; }
   function pidsThisCycle() {
     var shown = livePids();
-    if (!(state.recording && settings.recordAll) || !state.supported) return shown;
-    var batch = PIDS.recordBatch(recordAllList(), shown, state.recordCursor || 0, 6);
-    state.recordCursor = batch.next;
-    return batch.pids;
+    var list = shown;
+    if ((state.recording && settings.recordAll) && state.supported) {
+      var batch = PIDS.recordBatch(recordAllList(), shown, state.recordCursor || 0, 6);
+      state.recordCursor = batch.next;
+      list = batch.pids;
+    }
+    return slowSched.filter(list, slowPids(), Date.now());
+  }
+  /** Optional extra sensors for the calculated metrics. They are shown there only and are not recorded. */
+  function metricExtras(list) {
+    if (!settings.metricSensors || !state.supported) return [];
+    var want = ['0D', state.supported.indexOf('5E') >= 0 ? '5E' : '10', '06', '07', '0C', '05'];
+    return want.filter(function (p) { return state.supported.indexOf(p) >= 0 && list.indexOf(p) < 0 && livePids().indexOf(p) < 0; });
   }
   $('#live-profile').addEventListener('change', function (e) {
     settings.activeProfile = e.target.value; Store.saveSettings(settings); renderTiles();
@@ -267,7 +314,7 @@
   function renderProfiles() {
     var el = $('#profile-list');
     el.innerHTML = '<div class="card"><h2>Profiles</h2>' + profiles.map(function (p) {
-      return '<div class="list-item"><div><b>' + esc(p.name) + '</b><div class="meta">' + p.pids.map(function (x) { var d = PIDS.get(x); return d ? esc(d.short) : x; }).join(' · ') + '</div></div>' +
+      return '<div class="list-item"><div><b>' + esc(p.name) + '</b>' + (p.vehicleLabel ? ' <span class="badge">' + esc(p.vehicleLabel) + '</span>' : '') + '<div class="meta">' + p.pids.map(function (x) { var d = PIDS.get(x); return d ? esc(d.short) : x; }).join(' · ') + '</div></div>' +
         '<div class="btn-row"><button class="btn small" data-edit="' + esc(p.id) + '">Edit</button><button class="btn small danger" data-del="' + esc(p.id) + '">Delete</button></div></div>';
     }).join('') + (profiles.length ? '' : '<div class="empty">No profiles.</div>') +
       '<div class="btn-row"><button class="btn primary big grow" id="btn-new-prof">+ New profile</button><button class="btn big" id="btn-restore">Restore presets</button></div></div>';
@@ -286,11 +333,15 @@
   function editProfile(id) {
     var p = id ? profiles.find(function (x) { return x.id === id; }) : { id: 'p-' + Date.now().toString(36), name: '', pids: [] };
     var chosen = p.pids.slice();
+    var slow = (p.slowPids || []).slice();
+    var label = p.vehicleLabel || '';
     var ed = $('#profile-editor');
     var onlySup = !!state.supported;
     function draw() {
       var html = '<h2>' + (id ? 'Edit profile' : 'New profile') + '</h2>' +
         '<input type="text" id="pe-name" placeholder="Profile name, e.g. Cooling system" style="width:100%" value="' + esc(p.name) + '">' +
+        '<input type="text" id="pe-vehicle" maxlength="40" placeholder="Vehicle label (optional), e.g. 2013 Lancer" style="width:100%;margin-top:8px" value="' + esc(label) + '">' +
+        '<div class="pid-group"><h4>Slow PIDs (optional)</h4><p class="hint" style="margin:0 0 4px">Checked PIDs are read every 5 seconds. Leave all unchecked to read everything every cycle.</p><div class="slow-list" id="pe-slow"></div></div>' +
         '<label class="row">Only show PIDs this car supports' + (state.supported ? '' : ' (connect first)') + '<input type="checkbox" id="pe-only" ' + (onlySup ? 'checked' : '') + (state.supported ? '' : ' disabled') + '></label>' +
         '<div class="meta" id="pe-count">' + chosen.length + ' selected</div>';
       PIDS.CATEGORIES.forEach(function (cat) {
@@ -305,20 +356,40 @@
       });
       html += '<div class="btn-row" style="position:sticky;bottom:72px;background:var(--card);padding:8px 0"><button class="btn big grow" id="pe-cancel">Cancel</button><button class="btn primary big grow" id="pe-save">Save</button></div>';
       ed.innerHTML = html;
+      function drawSlow() {
+        var box = $('#pe-slow');
+        box.innerHTML = chosen.length ? chosen.map(function (pid) {
+          var d = PIDS.get(pid);
+          return '<label><input type="checkbox" data-slow="' + esc(pid) + '" ' + (slow.indexOf(pid) >= 0 ? 'checked' : '') + '>' + esc(d ? d.short : pid) + '</label>';
+        }).join('') : '<span class="hint">Pick PIDs below first.</span>';
+        box.querySelectorAll('[data-slow]').forEach(function (c) {
+          c.onchange = function () {
+            var pid = c.dataset.slow;
+            slow = slow.filter(function (x) { return x !== pid; });
+            if (c.checked) slow.push(pid);
+          };
+        });
+      }
+      drawSlow();
       ed.querySelectorAll('[data-pid]').forEach(function (c) {
         c.onchange = function () {
           var pid = c.dataset.pid;
           if (c.checked) { if (chosen.indexOf(pid) < 0) chosen.push(pid); } else chosen = chosen.filter(function (x) { return x !== pid; });
           $('#pe-count').textContent = chosen.length + ' selected';
+          drawSlow();
         };
       });
-      var only = $('#pe-only'); if (only) only.onchange = function () { p.name = $('#pe-name').value; onlySup = only.checked; draw(); };
+      var only = $('#pe-only'); if (only) only.onchange = function () { p.name = $('#pe-name').value; label = $('#pe-vehicle').value; onlySup = only.checked; draw(); };
       $('#pe-cancel').onclick = function () { ed.classList.add('hidden'); $('#profile-list').classList.remove('hidden'); };
       $('#pe-save').onclick = function () {
         var name = $('#pe-name').value.trim();
         if (!name) { toast('Give the profile a name'); return; }
         if (!chosen.length) { toast('Pick at least one PID'); return; }
         p.name = name; p.pids = chosen;
+        var vl = $('#pe-vehicle').value.trim();
+        if (vl) p.vehicleLabel = vl; else delete p.vehicleLabel;
+        var sl = slow.filter(function (x) { return chosen.indexOf(x) >= 0; });
+        if (sl.length) p.slowPids = sl; else delete p.slowPids;
         if (!id) profiles.push(p);
         Store.saveProfiles(profiles);
         ed.classList.add('hidden'); $('#profile-list').classList.remove('hidden');
@@ -425,6 +496,74 @@
   window.addEventListener('pagehide', function () { if (state.recording) flush('pagehide'); });
   window.__bg = { onHidden: onHidden, onVisible: onVisible, state: bg }; // for tests
 
+  // ---------------- v1.8.0 calculated metrics ----------------
+  var slowSched = V180.createSlowScheduler(5000);
+  var mpgSmooth = V180.createSmoother(3000), trimMon = V180.createTrimMonitor(), zeroSixty = V180.createZeroSixty(), unplug = V180.createUnplugReminder();
+  var metricVals = {}, fuelStatus = { value: null, at: 0, fails: 0 }, rpmProbeAt = 0;
+  function resetConnectionMetrics() {
+    slowSched.reset(); mpgSmooth.reset(); trimMon.reset(); zeroSixty = V180.createZeroSixty(); unplug = V180.createUnplugReminder();
+    metricVals = {}; fuelStatus = { value: null, at: 0, fails: 0 }; rpmProbeAt = 0;
+    $('#unplug-toast').classList.add('hidden');
+    renderReadiness(null); state.supported = null; state.vin = null;
+    paintMetrics(null);
+  }
+  $('#btn-unplug-dismiss').onclick = function () { unplug.dismiss(); $('#unplug-toast').classList.add('hidden'); };
+  $('#metric-sensors').checked = !!settings.metricSensors;
+  $('#metric-sensors').addEventListener('change', function (e) { settings.metricSensors = e.target.checked; Store.saveSettings(settings); metricVals = {}; paintMetrics(null); });
+
+  function held(pid, now) { var h = metricVals[pid]; return h && now - h.t < 12000 ? h.v : null; }
+  function paintMetrics(now) {
+    if (now == null) {
+      $('#m-mpg').textContent = '—'; $('#m-mpg-sub').textContent = 'Needs speed and MAF or fuel rate';
+      $('#m-trim').textContent = '—'; $('#m-trim-sub').textContent = 'Needs STFT B1 and LTFT B1'; $('#m-trim-box').className = 'metric';
+      $('#m-060').textContent = '—'; $('#m-060-sub').textContent = 'Arms after 2 s stopped';
+      return;
+    }
+    var v = {};
+    ['0D', '10', '5E', '06', '07', '0C', '05'].forEach(function (p) { v[p] = held(p, now); });
+    var est = V180.estimateMpg(v);
+    var mpg = mpgSmooth.push(est.value, now);
+    $('#m-mpg').textContent = mpg == null ? '—' : mpg.toFixed(1);
+    $('#m-mpg-sub').textContent = est.source === '5E' ? 'From fuel rate' : est.source === '10' ? 'From MAF' : 'Needs speed and MAF or fuel rate';
+    var tr = trimMon.update({ stft: v['06'], ltft: v['07'], rpm: v['0C'], coolant: v['05'], fuelStatus: fuelStatus.value }, now);
+    $('#m-trim-box').className = 'metric' + (tr.level === 'amber' || tr.level === 'red' ? ' ' + tr.level : '');
+    if (tr.total == null) { $('#m-trim').textContent = '—'; $('#m-trim-sub').textContent = 'Needs STFT B1 and LTFT B1'; }
+    else {
+      $('#m-trim').textContent = (tr.total > 0 ? '+' : '') + tr.total.toFixed(1) + '%';
+      var sub = tr.level === 'open' ? 'Waiting for closed loop' : tr.level === 'ok' ? 'Normal' : tr.level === 'watch' ? tr.direction + ' (checking)' : tr.direction + ' drift';
+      $('#m-trim-sub').textContent = sub;
+    }
+    var z = zeroSixty.status(now);
+    if (z.state === 'running') { $('#m-060').textContent = z.elapsed.toFixed(1) + 's'; $('#m-060-sub').textContent = 'Timing…'; }
+    else if (z.last) { $('#m-060').textContent = z.last.seconds.toFixed(1) + 's'; $('#m-060-sub').textContent = '±' + z.last.resolution.toFixed(1) + 's resolution' + (z.state === 'armed' ? ' · armed' : ''); }
+    else { $('#m-060').textContent = z.state === 'armed' ? 'Ready' : '—'; $('#m-060-sub').textContent = z.state === 'armed' ? 'Armed' : v['0D'] == null ? 'Needs speed' : 'Arms after 2 s stopped'; }
+  }
+  async function afterCycle(polled, vals, now) {
+    var o = state.obd;
+    polled.forEach(function (p) { if (vals[p] == null) delete metricVals[p]; });
+    Object.keys(vals).forEach(function (p) { if (vals[p] != null) metricVals[p] = { v: vals[p], t: now }; });
+    if (vals['0D'] != null) zeroSixty.push(now, vals['0D']);
+    var sup = state.supported || [];
+    // Fuel system status, read now and then only while both trims are being watched.
+    if (held('06', now) != null && held('07', now) != null && sup.indexOf('03') >= 0 && fuelStatus.fails < 2 && now - fuelStatus.at >= 5000) {
+      fuelStatus.at = now;
+      var fs = await V180.readRaw(o, '03', 2, settings.timeout);
+      if (fs.bytes) { fuelStatus.value = fs.bytes[0]; fuelStatus.fails = 0; }
+      else { fuelStatus.fails++; if (fuelStatus.fails >= 2) fuelStatus.value = null; }
+    }
+    if (settings.unplugReminder !== false && !unplug.dismissed()) {
+      var rpm = null, err = null, seen = false;
+      if (polled.indexOf('0C') >= 0) { seen = true; rpm = vals['0C'] != null ? vals['0C'] : null; err = rpm == null ? o.rpmError : null; }
+      else if (livePids().indexOf('0C') < 0 && sup.indexOf('0C') >= 0 && now - rpmProbeAt >= 5000) {
+        rpmProbeAt = now; seen = true;
+        var rr = await V180.readRaw(o, '0C', 2, settings.timeout);
+        if (rr.bytes) rpm = PIDS.decode('0C', rr.bytes); else err = rr.error;
+      }
+      if (seen && state.connected) $('#unplug-toast').classList.toggle('hidden', !unplug.update(rpm, err, Date.now()));
+    }
+    paintMetrics(now);
+  }
+
   var liveLoop = null;
   async function startLive() {
     if (!requireConn() || state.live) return;
@@ -433,6 +572,7 @@
     state.live = true; $('#btn-live').textContent = 'Stop live'; keepAwake(true);
     log('info', 'Live start: ' + pids0.join(',') + ' (raw request/response lines are always logged; switching profile mid-live rebuilds this list)');
     var cycles = 0, t0 = Date.now(), recent = [], lastKey = '', lastSweep = '';
+    slowSched.reset(); unplug.pause(); metricVals = {}; mpgSmooth.reset(); trimMon.reset(); zeroSixty.interrupt();
     liveLoop = (async function () {
       while (state.live && state.connected) {
         if (state.obd.adapter.dirty) {
@@ -440,7 +580,7 @@
           catch (e) { if (e.message === 'CANCELLED') break; log('warn', 'Re-sync failed: ' + e.message); await sleep(500); continue; }
         }
         var shown = livePids(), key = shown.join(',');
-        if (key !== lastKey) { log('info', 'Live poll list: ' + (key || '(empty)')); lastKey = key; }
+        if (key !== lastKey) { log('info', 'Live poll list: ' + (key || '(empty)')); lastKey = key; slowSched.reset(); metricVals = {}; }
         var pids = pidsThisCycle();
         if (state.recording && settings.recordAll) {
           var sweep = 'all:' + recordAllList().length;
@@ -450,14 +590,23 @@
           }
         } else lastSweep = '';
         if (!pids.length) { await sleep(200); continue; }
-        var vals;
-        try { vals = await state.obd.queryPids(pids); } catch (e) { if (e.message === 'CANCELLED') break; log('warn', e.message); await sleep(300); continue; }
+        var extras = metricExtras(pids), polled = extras.length ? pids.concat(extras) : pids;
+        var vals, all;
+        try { all = await state.obd.queryPids(polled); } catch (e) {
+          if (e.message === 'CANCELLED') break;
+          log('warn', e.message);
+          if (settings.unplugReminder !== false && state.connected && polled.indexOf('0C') >= 0 && V180.isEcuOffline(e.message)) $('#unplug-toast').classList.toggle('hidden', !unplug.update(null, e.message, Date.now()));
+          await sleep(300); continue;
+        }
+        vals = all;
+        if (extras.length) { vals = Object.assign({}, all); extras.forEach(function (x) { delete vals[x]; }); }
         var now = Date.now();
         state.lastCycleAt = now;
         ((activeProfile() || { pids: [] }).pids).forEach(function (p) { if (enhNS()[p]) markTileNS(p); });
         cycles++; recent.push(now); while (recent.length && now - recent[0] > 5000) recent.shift();
         updateTiles(vals);
-        if (state.recording) recordRow(now, vals);
+        if (state.recording) recordRow(now, slowSched.fill(vals, slowPids().filter(function (x) { return shown.indexOf(x) >= 0; })));
+        try { await afterCycle(polled, all, now); } catch (e) { if (e.message === 'CANCELLED' || e.fatal) break; log('warn', 'Metrics: ' + e.message); }
         var rate = recent.length > 1 ? (recent.length - 1) / ((recent[recent.length - 1] - recent[0]) / 1000) : 0;
         $('#st-rate').textContent = rate.toFixed(1) + ' Hz';
         var since = state.recording ? state.recording.meta.start : t0;
@@ -554,9 +703,11 @@
   }
   async function startRecording() {
     if (!requireConn()) return;
+    if (state.dbBlocked) { toast('Close other OBD Scanner tabs to finish updating before recording', 5000); return; }
     var p = activeProfile(); if (!p) return;
     var tag = settings.recordAll ? ' + all sensors' : '';
     var meta = { id: 's-' + Date.now(), name: p.name + tag + ' ' + new Date().toLocaleString(), profile: p.name + tag, pids: livePids().slice(), recordAll: !!settings.recordAll, start: Date.now(), end: null, samples: 0, gps: 0, vin: state.vin || null, adapter: state.transport.kind };
+    V180.stampVehicle(meta, p);
     var gb = Store.createRowBuffer({ maxRows: 20, intervalMs: 3000, write: Store.addGps,
       onError: function (e) { log('warn', 'GPS save failed (will retry): ' + (e && e.message)); },
       onFlushed: function () { meta.gps = gb.stats.rows; } });
@@ -631,10 +782,10 @@
   // ---------------- Sessions / logs ----------------
   async function renderSessions() {
     var list = await Store.listSessions();
-    var el = $('#session-list');
+    var el = $('#session-items');
     el.innerHTML = '<div class="card"><h2>Recorded sessions</h2>' + (list.length ? list.map(function (s) {
       var dur = (s.end || s.start) - s.start; var rate = dur > 0 ? s.samples / (dur / 1000) : 0;
-      return '<div class="list-item"><div><b>' + esc(s.name) + '</b><div class="meta">' + s.samples + ' samples · ' + fmtDur(dur) + ' · ' + rate.toFixed(1) + ' Hz' + (s.gps ? ' · map' : '') + (s.adapter === 'mock' ? ' · demo' : '') + '</div></div>' +
+      return '<div class="list-item"><div><b>' + esc(s.name) + '</b><div class="meta">' + s.samples + ' samples · ' + fmtDur(dur) + ' · ' + rate.toFixed(1) + ' Hz' + (s.vehicleLabel ? ' · ' + esc(s.vehicleLabel) : '') + (s.gps ? ' · map' : '') + (s.adapter === 'mock' ? ' · demo' : '') + '</div></div>' +
         '<div class="btn-row"><button class="btn small primary" data-play-s="' + s.id + '">Play</button><button class="btn small" data-view-s="' + s.id + '">Charts</button><button class="btn small" data-csv="' + s.id + '">CSV</button><button class="btn small danger" data-del-s="' + s.id + '">✕</button></div></div>';
     }).join('') : '<div class="empty">No sessions yet. Go to Live, pick a profile and hit Record.</div>') + '</div>';
     el.querySelectorAll('[data-view-s]').forEach(function (b) { b.onclick = function () { viewSession(b.dataset.viewS, false); }; });
@@ -657,12 +808,14 @@
     return { meta: meta, rows: rows, gps: gps };
   }
 
-  var drivePlay = null;
+  var drivePlay = null, driveGen = 0;
   function stopDrivePlay() {
+    driveGen++; // anything still loading for the old view is now stale
     if (!drivePlay) return;
     drivePlay.playing = false;
     if (drivePlay.raf) cancelAnimationFrame(drivePlay.raf);
-    if (drivePlay.map) { try { drivePlay.map.remove(); } catch (e) { /* ignore */ } }
+    if (drivePlay.sizeTimer) clearTimeout(drivePlay.sizeTimer);
+    if (drivePlay.map) { try { drivePlay.map.stop(); drivePlay.map.remove(); } catch (e) { /* ignore */ } }
     drivePlay = null;
   }
   function paintDrive() {
@@ -715,9 +868,9 @@
     paintDrive();
     if (resume) setDrivePlaying(true);
   }
-  function mountPlayMap(fixes) {
-    if (typeof L === 'undefined' || !fixes.length) return null;
-    var map = L.map('play-map', { zoomControl: true });
+  function mountPlayMap(fixes, gen) {
+    if (typeof L === 'undefined' || !fixes.length || gen !== driveGen) return null;
+    var map = L.map('play-map', { zoomControl: true, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false });
     tileLayer().addTo(map);
     var latlngs = fixes.map(function (f) { return [f.lat, f.lng]; });
     L.polyline(latlngs, { color: '#3a2a08', weight: 9, opacity: 0.95 }).addTo(map);
@@ -725,19 +878,22 @@
     var mark = L.circleMarker(latlngs[0], { radius: 9, color: '#fff', weight: 2, fillColor: '#ffb020', fillOpacity: 1 }).addTo(map);
     if (latlngs.length > 1) map.fitBounds(line.getBounds().pad(0.25)); else map.setView(latlngs[0], 16);
     map.on('click', function (e) {
-      if (!drivePlay) return;
+      if (!drivePlay || gen !== driveGen) return;
       var hit = Drive.tapSeek(fixes, e.latlng.lat, e.latlng.lng, map.getZoom());
       if (!hit) { toast('Tap the route'); return; }
       seekDrive(hit.t, true);
     });
-    map.on('dragstart', function () { if (drivePlay) drivePlay.follow = false; });
-    setTimeout(function () { map.invalidateSize(); }, 80);
-    return { map: map, mark: mark };
+    map.on('dragstart', function () { if (drivePlay && gen === driveGen) drivePlay.follow = false; });
+    var sizeTimer = setTimeout(function () { if (gen === driveGen && drivePlay && drivePlay.map === map) map.invalidateSize(); }, 80);
+    return { map: map, mark: mark, sizeTimer: sizeTimer };
   }
 
   async function viewSession(sid, autoplay) {
     stopDrivePlay();
-    var sd = await sessionData(sid); var m = sd.meta, rows = sd.rows, fixes = sd.gps || [];
+    var gen = driveGen;
+    var sd = await sessionData(sid);
+    if (gen !== driveGen) return;
+    var m = sd.meta, rows = sd.rows, fixes = sd.gps || [];
     if (!m) { toast('Session not found'); return; }
     var el = $('#session-detail');
     var end = m.end || (rows.length ? rows[rows.length - 1].t : (fixes.length ? fixes[fixes.length - 1].t : m.start));
@@ -747,7 +903,8 @@
     var speeds = (typeof Drive !== 'undefined' ? Drive.SPEEDS : [1, 2, 3, 4, 8, 16]);
     var html = '<div class="card"><div class="btn-row"><button class="btn small" id="sd-close">← Back</button><button class="btn small" id="sd-csv">Export CSV</button>' +
       (navigator.canShare ? '<button class="btn small" id="sd-share">Share</button>' : '') + '</div><h3 style="margin-top:10px">' + esc(m.name) + '</h3>' +
-      '<div class="meta">' + rows.length + ' samples · ' + fmtDur(end - m.start) + (fixes.length ? ' · ' + fixes.length + ' GPS points' : ' · no GPS') + (m.vin ? ' · VIN ' + esc(m.vin) : '') + (m.gaps && m.gaps.length ? ' · ' + m.gaps.length + ' background gap(s): ' + m.gaps.map(function (g) { return g.seconds + 's'; }).join(', ') : '') + (rows.length > 1000 ? ' · charts downsampled for drawing (stats and CSV use all samples)' : '') + '</div>' +
+      '<div class="meta">' + rows.length + ' samples · ' + fmtDur(end - m.start) + (fixes.length ? ' · ' + fixes.length + ' GPS points' : ' · no GPS') + (m.vehicleLabel ? ' · ' + esc(m.vehicleLabel) : '') + (m.vin ? ' · VIN ' + esc(m.vin) : '') + (m.gaps && m.gaps.length ? ' · ' + m.gaps.length + ' background gap(s): ' + m.gaps.map(function (g) { return g.seconds + 's'; }).join(', ') : '') + (rows.length > 1000 ? ' · charts downsampled for drawing (stats and CSV use all samples)' : '') + '</div>' +
+      zeroSixtyHtml(rows, fixes) +
       '<h2 style="margin-top:14px">Playback</h2>' +
       '<div id="play-map" class="drive-map' + (fixes.length ? '' : ' hidden') + '"></div>' +
       (fixes.length ? '<p class="hint">Tap the route to jump there and keep playing. Drag the map to look around.</p>' : '<p class="hint">This drive has no GPS track, so the map stays empty. Gauges still play back. New recordings save location while Record is on.</p>') +
@@ -774,8 +931,8 @@
       Chart.drawLine(c, xs, rows.map(function (r) { var v = r.v[pid]; return v == null ? null : PIDS.toDisplay(pid, v, settings.units).value; }));
     });
     var mounted = null;
-    try { mounted = mountPlayMap(fixes); } catch (e) { log('warn', 'Map failed: ' + e.message); }
-    drivePlay = { rows: rows, fixes: fixes, pids: pids, start: m.start, end: end, t: m.start, speed: 1, dir: 1, playing: false, follow: true, last: 0, raf: 0, map: mounted && mounted.map, mark: mounted && mounted.mark };
+    try { mounted = mountPlayMap(fixes, gen); } catch (e) { log('warn', 'Map failed: ' + e.message); }
+    drivePlay = { rows: rows, fixes: fixes, pids: pids, start: m.start, end: end, t: m.start, speed: 1, dir: 1, playing: false, follow: true, last: 0, raf: 0, map: mounted && mounted.map, mark: mounted && mounted.mark, sizeTimer: mounted && mounted.sizeTimer };
     paintDrive();
     $('#sd-close').onclick = function () { stopDrivePlay(); el.classList.add('hidden'); $('#session-list').classList.remove('hidden'); };
     $('#sd-csv').onclick = function () { exportCsv(sid); };
@@ -852,23 +1009,88 @@
       var file = new File([blob], fname, { type: 'text/csv' });
       if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: fname }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     }
-    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname;
-    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    downloadBlob(blob, fname);
     toast('Saved ' + fname);
   }
+  /** Android's download manager reads the URL after the click, so keep it alive for a while. */
+  function downloadBlob(blob, fname) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a'); a.href = url; a.download = fname;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 60000);
+  }
+  function stamp() { var d = new Date(), p = function (n) { return String(n).padStart(2, '0'); }; return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
+  function zeroSixtyHtml(rows, fixes) {
+    var z = V180.zeroSixtyFromSession(rows, fixes);
+    if (!z.source) return '<p class="hint">0–60 mph: this drive has no speed data.</p>';
+    if (!z.best) return '<p class="hint">0–60 mph: no run found (needs 2 s stopped, then reaching 60 mph).</p>';
+    return '<p class="hint" id="sd-060"><b style="color:var(--text)">0–60 mph: ' + z.best.seconds.toFixed(1) + 's</b> (±' + z.best.resolution.toFixed(1) + 's resolution' + (z.source === 'gps' ? ', from GPS' : '') + ')' +
+      (z.runs.length > 1 ? ' · ' + z.runs.length + ' runs: ' + z.runs.map(function (r) { return r.seconds.toFixed(1) + 's'; }).join(', ') : '') + '</p>';
+  }
+
+  // ---------------- v1.8.0 backup + storage ----------------
+  var persistState = null;
+  async function requestPersist() {
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        persistState = await navigator.storage.persist();
+        log('info', 'Persistent storage ' + (persistState ? 'granted' : 'not granted'));
+      }
+    } catch (e) { log('warn', 'Persistent storage request failed: ' + e.message); }
+  }
+  function fmtBytes(n) { if (n == null) return '?'; if (n < 1048576) return (n / 1024).toFixed(0) + ' KB'; if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB'; return (n / 1073741824).toFixed(1) + ' GB'; }
+  async function renderStorageStatus() {
+    var el = $('#storage-status'), parts = [];
+    try {
+      if (!navigator.storage) { el.textContent = 'Storage status is not available in this browser.'; return; }
+      var p = navigator.storage.persisted ? await navigator.storage.persisted() : persistState;
+      parts.push(p ? 'Storage is persistent' : 'Storage is not marked persistent, so keep a backup');
+      if (navigator.storage.estimate) { var e = await navigator.storage.estimate(); parts.push(fmtBytes(e.usage) + ' used of ' + fmtBytes(e.quota)); }
+      el.textContent = parts.join(' · ');
+    } catch (err) { el.textContent = 'Storage status unavailable.'; }
+  }
+  $('#btn-export-all').onclick = async function () {
+    var b = $('#btn-export-all'); b.disabled = true;
+    try {
+      if (state.recording) await flush('export');
+      var r = await Store.exportBackup(APP_VERSION, function (i, n) { b.textContent = 'Exporting ' + i + '/' + n; });
+      if (!r.sessions && !r.snapshots) { toast('Nothing to export yet'); return; }
+      downloadBlob(r.blob, 'obd-backup_' + stamp() + '.json');
+      toast('Exported ' + r.sessions + ' session(s) and ' + r.snapshots + ' snapshot(s)', 4000);
+    } catch (e) { log('warn', 'Export all failed: ' + e.message); toast('Export failed: ' + e.message, 5000); }
+    finally { b.disabled = false; b.textContent = 'Export all'; }
+  };
+  $('#btn-import').onclick = function () { $('#import-file').value = ''; $('#import-file').click(); };
+  $('#import-file').onchange = async function (ev) {
+    var f = ev.target.files && ev.target.files[0]; if (!f) return;
+    var b = $('#btn-import'); b.disabled = true; b.textContent = 'Importing…';
+    try {
+      var r = await Store.importBackup(await f.text());
+      toast('Imported ' + r.imported + ' session(s), ' + r.snapshotsImported + ' snapshot(s). Skipped ' + (r.skipped + r.snapshotsSkipped) + ' already here' + (r.invalid ? ', ' + r.invalid + ' unreadable' : '') + '.', 6000);
+      renderSessions(); renderStorageStatus();
+    } catch (e) { log('warn', 'Import failed: ' + e.message); toast('Import failed: ' + e.message, 5000); }
+    finally { b.disabled = false; b.textContent = 'Import backup'; }
+  };
 
   // ---------------- Codes ----------------
   async function pauseLive() { var was = state.live && !state.recording; if (was) await stopLive(); return was; }
 
   $('#btn-read-dtc').onclick = async function () {
     if (!requireConn()) return;
+    if (state.codesBusy) return;
     if (state.recording) { toast('Stop recording first'); return; }
+    state.codesBusy = true;
+    try { await readCodesNow(); } finally { state.codesBusy = false; }
+  };
+  async function readCodesNow() {
     var resume = await pauseLive();
     $('#dtc-lists').innerHTML = '<div class="card">Reading…</div>';
-    var mon = await state.obd.readMonitor();
+    var mon = null;
+    try { mon = await V180.readReadiness(state.obd); } catch (e) { log('warn', 'Readiness: ' + e.message); }
+    renderReadiness(mon);
     var d = await state.obd.readDtcs();
     var mil = $('#mil-line');
-    if (mon) { mil.className = 'mil ' + (mon.mil ? 'on' : 'offc'); mil.textContent = (mon.mil ? 'Check engine light ON' : 'Check engine light off') + ' · ECU reports ' + mon.count + ' stored'; }
+    if (mon) { mil.className = 'mil ' + (mon.mil ? 'on' : 'offc'); mil.textContent = (mon.mil ? 'Check engine light ON' : 'Check engine light off') + ' · ECU reports ' + mon.dtcCount + ' stored'; }
     var veh = (state.vin && /^(JA3|JA4|4A3|4A4|ML3|JMB|JMY)/.test(state.vin)) ? ' Mitsubishi' : '';
     var section = function (title, key, note) {
       var s = d[key];
@@ -886,15 +1108,19 @@
     };
     $('#dtc-lists').innerHTML = section('Stored codes', 'stored', 'Confirmed faults. These usually turn the check-engine light on.') + section('Pending codes', 'pending', 'Failed once this drive, not confirmed yet. Do not replace a part on a pending code alone.') + section('Permanent codes', 'permanent', 'These stay until the car itself sees the test pass. A scan tool cannot delete them.');
     if (resume) startLive();
-  };
+  }
 
   $('#btn-clear-dtc').onclick = async function () {
     if (!requireConn()) return;
+    if (state.codesBusy) return;
     if (state.recording) { toast('Stop recording first'); return; }
     var ok = await confirmDlg('Clear codes?', 'This erases stored and pending codes, freeze frame data and resets all readiness monitors (the car will show "not ready" for emissions until a drive cycle completes). Engine should be OFF, key ON.', 'Clear codes');
     if (!ok) return;
+    if (state.snapping || state.codesBusy) return;
+    state.codesBusy = true;
     var resume = await pauseLive();
     try { var r = await state.obd.clearDtcs(); toast(r ? 'Codes cleared' : 'ECU did not confirm clear', 3000); } catch (e) { toast('Clear failed: ' + e.message); }
+    state.codesBusy = false;
     if (resume) startLive();
     $('#btn-read-dtc').click();
   };
@@ -902,6 +1128,11 @@
   $('#btn-freeze').onclick = async function () {
     if (!requireConn()) return;
     if (state.recording) { toast('Stop recording first'); return; }
+    if (state.codesBusy) return;
+    state.codesBusy = true;
+    try { await readFreezeNow(); } finally { state.codesBusy = false; }
+  };
+  async function readFreezeNow() {
     var resume = await pauseLive();
     var el = $('#freeze'); el.classList.remove('hidden'); el.innerHTML = 'Reading freeze frame…';
     var ff = null;
@@ -920,7 +1151,73 @@
     }
     try { el.scrollIntoView({ behavior: 'auto', block: 'start' }); } catch (e) { /* ignore */ }
     if (resume) startLive();
+  }
+
+  // ---------------- v1.8.0 readiness + snapshots ----------------
+  function readinessRows(rd) {
+    return (rd.monitors || []).map(function (m) {
+      var st = V180.STATUS_TEXT[m.status] ? m.status : 'unsupported';
+      return '<div class="rd"><span>' + esc(m.name) + '</span><span class="' + st + '">' + V180.STATUS_TEXT[st] + '</span></div>';
+    }).join('');
+  }
+  function renderReadiness(rd) {
+    var el = $('#readiness');
+    if (!rd) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    el.innerHTML = '<h2>Readiness monitors</h2><div class="mil ' + (rd.mil ? 'on' : 'offc') + '" style="margin:0 0 4px">MIL ' + (rd.mil ? 'ON' : 'off') + ' · ' + esc(rd.dtcCount) + ' DTC' + (rd.dtcCount === 1 ? '' : 's') + '</div>' +
+      '<p class="hint" style="margin:0 0 6px">' + (rd.ignition === 'diesel' ? 'Diesel (compression ignition)' : 'Gasoline (spark ignition)') + (rd.ecu ? ' · ECU ' + esc(rd.ecu) : '') + '</p>' + readinessRows(rd);
+    el.classList.remove('hidden');
+  }
+  $('#btn-snapshot').onclick = async function () {
+    if (!requireConn()) return;
+    if (state.recording) { toast('Stop recording before taking a snapshot'); return; }
+    if (state.codesBusy) { toast('Wait for the current read to finish'); return; }
+    if (state.dbBlocked) { toast('Close other OBD Scanner tabs to finish updating first', 5000); return; }
+    state.snapping = true;
+    var btn = $('#btn-snapshot'), pg = $('#snap-progress');
+    btn.disabled = true; pg.classList.remove('hidden'); pg.textContent = 'Starting snapshot…';
+    var o = state.obd, resume = false, snap = null;
+    try {
+      resume = await pauseLive();
+      var prof = activeProfile() || {};
+      snap = await V180.takeSnapshot(o, { appVersion: APP_VERSION, vin: state.vin, vehicleLabel: prof.vehicleLabel || null, adapter: state.transport.kind,
+        supported: state.supported, onProgress: function (m) { pg.textContent = m; } });
+      if (!state.connected || state.obd !== o) throw new Error('The link dropped during the snapshot');
+      if (!V180.snapshotHasData(snap)) throw new Error('The car did not answer. Is the key on?');
+      await Store.putSnapshot(snap);
+      renderReadiness(snap.readiness);
+      toast('Snapshot saved');
+    } catch (e) { log('warn', 'Snapshot failed: ' + e.message); toast('Snapshot failed: ' + e.message, 5000); }
+    finally {
+      state.snapping = false; btn.disabled = false; pg.classList.add('hidden');
+      if (state.obd && state.obd.adapter.dirty) showDirty(true, state.obd.adapter.dirtyCmds);
+      if (resume && state.connected) startLive();
+    }
+    renderSnapshots();
   };
+  function codeList(c) { if (!c) return '—'; if (c.error) return 'n/a'; return (Array.isArray(c.codes) ? c.codes : []).map(function (x) { return x.code; }).join(', ') || 'none'; }
+  function snapshotDetail(s) {
+    var h = '<div class="meta">Stored: ' + esc(codeList(s.codes && s.codes.stored)) + '<br>Pending: ' + esc(codeList(s.codes && s.codes.pending)) + '<br>Permanent: ' + esc(codeList(s.codes && s.codes.permanent)) +
+      '<br>Freeze frame: ' + esc(s.freezeFrame && s.freezeFrame.dtc ? s.freezeFrame.dtc : 'none') + '</div>';
+    var last = {}, order = [];
+    ((s.live && s.live.samples) || []).forEach(function (smp) { (smp.values || []).forEach(function (v) { if (!last[v.key]) order.push(v.key); last[v.key] = v; }); });
+    if (order.length) h += '<table class="ff">' + order.map(function (k) { var v = last[k]; return '<tr><td>' + esc(v.name) + '</td><td>' + (v.value == null ? 'N/A' : esc(v.value) + ' ' + esc(v.unit)) + '</td></tr>'; }).join('') + '</table>';
+    if (s.readiness) h += readinessRows(s.readiness);
+    return h;
+  }
+  function safeDetail(s) { try { return snapshotDetail(s); } catch (e) { return '<div class="meta">This snapshot could not be displayed.</div>'; } }
+  async function renderSnapshots() {
+    var el = $('#snapshots'), list;
+    try { list = await Store.listSnapshots(); } catch (e) { return; }
+    if (!list.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="card"><h2>Saved snapshots</h2>' + list.map(function (s) {
+      return '<details class="snap"><summary><b>' + esc(new Date(s.t).toLocaleString()) + '</b>' + (s.vehicleLabel ? ' · ' + esc(s.vehicleLabel) : '') + ' · ' + esc(codeList(s.codes && s.codes.stored)) + '</summary>' +
+        safeDetail(s) + '<div class="btn-row"><button class="btn small" data-snap-json="' + esc(s.id) + '">JSON</button><button class="btn small" data-snap-csv="' + esc(s.id) + '">CSV</button><button class="btn small danger" data-snap-del="' + esc(s.id) + '">Delete</button></div></details>';
+    }).join('') + '</div>';
+    var find = function (id) { return list.find(function (s) { return s.id === id; }); };
+    el.querySelectorAll('[data-snap-json]').forEach(function (b) { b.onclick = function () { var s = find(b.dataset.snapJson); downloadBlob(new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' }), 'obd-snapshot_' + s.id + '.json'); toast('Snapshot JSON saved'); }; });
+    el.querySelectorAll('[data-snap-csv]').forEach(function (b) { b.onclick = function () { var s = find(b.dataset.snapCsv); downloadBlob(new Blob([V180.snapshotCsv(s)], { type: 'text/csv;charset=utf-8' }), 'obd-snapshot_' + s.id + '.csv'); toast('Snapshot CSV saved'); }; });
+    el.querySelectorAll('[data-snap-del]').forEach(function (b) { b.onclick = async function () { if (!(await confirmDlg('Delete snapshot?', 'This permanently deletes the snapshot.', 'Delete'))) return; await Store.deleteSnapshot(b.dataset.snapDel); renderSnapshots(); }; });
+  }
 
   // ---------------- Console ----------------
   var QUICK = ['ATI', 'ATRV', 'ATDPN', 'ATDP', '0100', '0101', '010C', '0105', '0902', '03', 'ATZ'];
@@ -954,14 +1251,14 @@
     }
   }
   window.__sendManual = sendManual; // for tests
-  $('#btn-dirty-reinit').onclick = function () { if (state.connected) initElm(); };
+  $('#btn-dirty-reinit').onclick = function () { if (state.connected && !state.snapping) initElm(); };
   $('#con-send').onclick = function () { sendManual($('#con-input').value); $('#con-input').value = ''; };
   $('#con-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#con-send').click(); });
   $('#con-clear').onclick = function () { logLines = []; scheduleConsole(); };
   $('#con-copy').onclick = async function () {
     var txt = 'OBD Scanner ' + APP_VERSION + ' log ' + new Date().toISOString() + '\nUA: ' + navigator.userAgent + '\n' + logLines.map(function (l) { return l.line; }).join('\n');
     try { await navigator.clipboard.writeText(txt); toast('Log copied'); } catch (e) {
-      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'obd-log.txt'; a.click(); toast('Log downloaded');
+      downloadBlob(new Blob([txt], { type: 'text/plain' }), 'obd-log.txt'); toast('Log downloaded');
     }
   };
 
@@ -1010,7 +1307,7 @@
   $('#btn-probe-copy').onclick = async function () {
     var txt = state.lastProbe; if (!txt) return;
     try { await navigator.clipboard.writeText(txt); toast('Probe report copied'); } catch (e) {
-      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'cvt-probe-report.txt'; a.click(); toast('Probe report downloaded');
+      downloadBlob(new Blob([txt], { type: 'text/plain' }), 'cvt-probe-report.txt'); toast('Probe report downloaded');
     }
   };
   window.__runProbe = runProbe; // for tests
@@ -1116,7 +1413,7 @@
   $('#btn-lab-copy').onclick = async function () {
     var txt = state.lastLab; if (!txt) return;
     try { await navigator.clipboard.writeText(txt); toast('Lab result copied'); } catch (e) {
-      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'lab-result.txt'; a.click(); toast('Lab result downloaded');
+      downloadBlob(new Blob([txt], { type: 'text/plain' }), 'lab-result.txt'); toast('Lab result downloaded');
     }
   };
 
@@ -1125,7 +1422,14 @@
   function fmtDur(ms) { var s = Math.floor(ms / 1000); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); }
 
   window.addEventListener('beforeunload', function (e) { if (state.recording) { flush('beforeunload'); e.preventDefault(); e.returnValue = ''; } });
+  Store.setBlockedHandler(function (m) {
+    state.dbBlocked = !!m;
+    $('#db-blocked').classList.toggle('hidden', !m);
+    if (m) log('warn', m); else log('info', 'Storage update finished');
+  });
+  Store.ready().catch(function (e) { log('warn', 'Storage could not be opened: ' + (e && e.message)); });
   bindSettings(); renderProfileSelect(); renderTiles();
+  requestPersist().then(renderStorageStatus);
   if ($('#app-ver')) $('#app-ver').textContent = APP_VERSION;
   log('info', 'App loaded ' + APP_VERSION + '. Web Bluetooth ' + (Transport.BleTransport.isSupported() ? 'available' : 'NOT available'));
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
