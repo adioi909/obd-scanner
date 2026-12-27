@@ -37,7 +37,24 @@
     return (n > 255 ? 'FF' : (n < 16 ? '0' : '') + n.toString(16).toUpperCase());
   }
 
-  Obd.prototype.cmd = function (c, t) { return this.s.send(c, t); };
+  function isOk(raw, c) { return ELM.cleanLines(raw, c).indexOf('OK') >= 0; }
+  Obd.prototype.cmd = function (c, t) {
+    if (!this.headersPending || c === '') return this.s.send(c, t);
+    // v1.8.0: a readiness read left headers possibly on. Turn them off before anything else is read.
+    var self = this, k = String(c).toUpperCase();
+    if (k === 'ATH0' || k === 'ATZ' || k === 'ATWS' || k === 'ATD') {
+      return this.s.send(c, t).then(function (r) {
+        if (k === 'ATH0' ? isOk(r, k) : !ELM.detectError(r, k)) self.headersPending = false;
+        return r;
+      });
+    }
+    return this.s.send('ATH0', 2000).then(function (r) {
+      if (!isOk(r, 'ATH0')) throw new Error('Could not turn adapter headers off');
+      self.headersPending = false;
+      self.log('info', 'Adapter headers turned back off before ' + c);
+      return self.s.send(c, t);
+    });
+  };
 
   /** ELM init sequence. protocol: '0' auto or '6' etc. Returns info object.
    *  A single command timeout never aborts init, but a dead link (e.fatal) does, and if the adapter
@@ -350,6 +367,7 @@
     var err = errName || ELM.detectError(r, cmd);
     this.log('info', 'Live ' + cmd + ' -> ' + (errName ? errName + (r ? ' partial=' + livePreview(r) : ' (no RX)') : livePreview(r) || '(empty)'));
     var parsed = ELM.parsePidResponse(r, 1, PIDS.length, cmd);
+    if (pid === '0C') this.rpmError = parsed[pid] ? null : (err || 'NO DECODE');
     if (parsed[pid]) return PIDS.decode(pid, parsed[pid]);
     if (cmd.length % 2 === 1 && (err === '?' || !parsed[pid])) {
       this.fastResponse = false;
@@ -358,11 +376,13 @@
       catch (e) {
         if (e.message === 'CANCELLED') throw e;
         r = e.partial || '';
+        if (pid === '0C') this.rpmError = e.message;
         this.log('info', 'Live 01' + pid + ' -> ' + e.message + (r ? ' partial=' + livePreview(r) : ' (no RX)'));
         return null;
       }
       this.log('info', 'Live 01' + pid + ' -> ' + livePreview(r));
       parsed = ELM.parsePidResponse(r, 1, PIDS.length, '01' + pid);
+      if (pid === '0C') this.rpmError = parsed[pid] ? null : (ELM.detectError(r, '01' + pid) || 'NO DECODE');
       if (parsed[pid]) return PIDS.decode(pid, parsed[pid]);
     }
     return null;
@@ -565,6 +585,6 @@
   };
   function require_dtc() { return DTC; }
 
-  var api = { Obd: Obd, PROTOCOLS: PROTOCOLS, normSt: normSt };
+  var api = { Obd: Obd, PROTOCOLS: PROTOCOLS, normSt: normSt, isOk: isOk };
   if (isNode) module.exports = api; else root.OBD = api;
 })(this);

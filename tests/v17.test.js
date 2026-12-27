@@ -308,7 +308,7 @@ test('v1.7: clearQueue also releases the in-flight wait, so the session is usabl
 // ---------------- 1. service worker + versions ----------------
 test('v1.7: service worker precaches only the app shell (no MANUAL.md / PDF / brief) and uses a versioned cache (obd-scanner-v1.7.x)', () => {
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.match(sw, /var CACHE = 'obd-scanner-v1\.7\.\d';/);
+  assert.match(sw, /var CACHE = 'obd-scanner-v1\.8\.\d';/);
   const assets = JSON.parse(sw.match(/var ASSETS = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
   assert.ok(assets.includes('manual.html') && assets.includes('js/app.js') && assets.includes('index.html'));
   for (const a of assets) assert.ok(!/\.md$|\.pdf$|GROK_BUILD_BRIEF|\.zip$/i.test(a), 'not precached: ' + a);
@@ -319,10 +319,10 @@ test('v1.7: service worker precaches only the app shell (no MANUAL.md / PDF / br
 
 test('v1.7: version string is v1.7.x everywhere (bumped to 1.7.1 in v1.7.1, see v171.test.js)', () => {
   const read = f => fs.readFileSync(path.join(root, f), 'utf8');
-  assert.match(read('index.html'), /<title>OBD Scanner v1\.7\.\d<\/title>/);
-  assert.match(read('index.html'), /id="app-ver">v1\.7\.\d</);
-  assert.match(read('js/app.js'), /APP_VERSION = 'v1\.7\.\d'/);
-  assert.match(JSON.parse(read('package.json')).version, /^1\.7\.\d$/);
-  assert.match(read('MANUAL.md'), /Version 1\.7\.\d/);
-  assert.match(read('README.md'), /v1\.7\.\d/);
+  assert.match(read('index.html'), /<title>OBD Scanner v1\.8\.\d<\/title>/);
+  assert.match(read('index.html'), /id="app-ver">v1\.8\.\d</);
+  assert.match(read('js/app.js'), /APP_VERSION = 'v1\.8\.\d'/);
+  assert.match(JSON.parse(read('package.json')).version, /^1\.8\.\d$/);
+  assert.match(read('MANUAL.md'), /Version 1\.8\.\d/);
+  assert.match(read('README.md'), /v1\.8\.\d/);
 });
