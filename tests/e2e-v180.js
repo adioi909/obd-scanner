@@ -76,7 +76,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   check(!!file, 'Export all downloaded ' + file);
   const backupPath = path.join(dl, file);
   const env = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
-  check(env.schemaVersion === 1 && env.appVersion === 'v1.8.1' && env.sessions.length === 1, 'backup envelope');
+  check(env.schemaVersion === 1 && env.appVersion === 'v1.8.2' && env.sessions.length === 1, 'backup envelope');
   await page.evaluate(() => Store.deleteSession('s-v2'));
   const input = await page.$('#import-file');
   await input.uploadFile(backupPath);
@@ -157,13 +157,14 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const dev = { name: 'OBDII', id: 'x', addEventListener() {}, gatt: { connected: false, async connect() { this.connected = true; return srv; }, disconnect() { this.connected = false; } } };
     Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => dev }, configurable: true });
     const Orig = Transport.BleTransport;
-    Transport.BleTransport = function (o) { return new Orig(Object.assign({}, o, { postConnectDelay: 0, notifyTimeout: 30, opTimeout: 30, writeTimeout: 30, descTimeout: 30, reconnectWait: 5 })); };
+    Transport.BleTransport = function (o) { return new Orig(Object.assign({}, o, { postConnectDelay: 0, notifyTimeout: 30, opTimeout: 30, writeTimeout: 30, descTimeout: 30, reconnectWait: 5, disconnectWait: 5 })); };
     Transport.BleTransport.isSupported = () => true;
   });
   await click('#btn-connect');
   await page.waitForFunction(() => !document.querySelector('#conn-help').classList.contains('hidden'), { timeout: 10000 });
   check(await visible('#btn-copy-summary') && await visible('#conn-summary'), 'failure card with summary and Copy summary');
   check((await text('#conn-summary')).split('\n').length === 11, 'all 10 attempts ran and are listed');
+  check(/disconnect cap \d+ms \| pause 5ms/.test(await text('#conn-summary')), 'summary shows the disconnect wait and pause');
 
   // Blocked upgrade in a separate browser profile.
   const ctx = await browser.createBrowserContext();

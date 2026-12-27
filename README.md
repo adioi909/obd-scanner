@@ -1,4 +1,4 @@
-# OBD Scanner (v1.8.1)
+# OBD Scanner (v1.8.2)
 
 A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and talks to a
 **Bluetooth LE ELM327-style dongle** over Web Bluetooth. Plain HTML/JS/CSS with no build step, installable as a PWA.
@@ -6,6 +6,10 @@ A Torque / Car Scanner-style OBD-II app that runs in **Chrome on Android** and t
 **User manual and tips:** see [MANUAL.md](MANUAL.md) in this repo, or open **Help** in the app header
 (https://adioi909.github.io/obd-scanner/manual.html). The manual covers every tab, what the app can and cannot change
 on the vehicle (Clear codes is Mode 04; a Lab Mode 08 test can also start an on-board test after you confirm it; neither has an undo), diagnosis tips, Bluetooth troubleshooting, and a reference for the 2013 Mitsubishi test car.
+
+## v1.8.2 Confirmed disconnect and longer reconnect pause
+
+Between failed connect attempts the app now waits for Android's `gattserverdisconnected` event (up to 3 s), then pauses 4 s, 5 s, and 6 s for each later retry before reconnecting. The Console log and the attempt summary show whether the disconnect event arrived or the wait hit its cap, and the pause used. The same ten variants still run in full; the time budget is now 4 minutes to fit the longer pauses. Cache `obd-scanner-v1.8.2`.
 
 ## v1.8.1 Full connect retries
 
@@ -93,8 +97,8 @@ v1.6 rebuilds the poll list on every cycle from the selected profile (filtered t
 ## v1.5 persistent connect (intermittent first-op hang)
 On the real dongle (Realtek RTL8773BFR clone) the first GATT operation after discovery **hangs intermittently**, whichever characteristic is touched first (v1.3 got through on a later reconnect; v1.4 hung on ffea, fff1, ffea and a write in one run). A hung op wedges the whole link (even writes hang) until you disconnect, so channel order is not the fix. v1.5 instead keeps reconnecting and varies what it does:
 
-- **Up to 10 attempts / ~90 s**, with a visible counter ("Connecting… attempt 4/10") and a **Cancel** button. Hang timeouts are ~4 s (a hang never recovers, so fail fast and reconnect fresh).
-- **Ten variants**, cycled: which notify characteristic goes first (ffea/fff1), settle delay after connect before the first op (400 / 1500 / 3000 ms), discovery with `getPrimaryServices()` or directly `getPrimaryService('fff0')`, diagnostics (`getDescriptors` / `getDescriptor(0x2902)`) on or off, and one write-first variant. Wait after disconnect before reconnecting grows 1 s / 1.5 s / 2 s / 3 s so the dongle's own BLE stack can reset.
+- **Up to 10 attempts / ~90 s** (since v1.8.2: about 2 to 3 minutes, 4 minute budget), with a visible counter ("Connecting… attempt 4/10") and a **Cancel** button. Hang timeouts are ~4 s (a hang never recovers, so fail fast and reconnect fresh).
+- **Ten variants**, cycled: which notify characteristic goes first (ffea/fff1), settle delay after connect before the first op (400 / 1500 / 3000 ms), discovery with `getPrimaryServices()` or directly `getPrimaryService('fff0')`, diagnostics (`getDescriptors` / `getDescriptor(0x2902)`) on or off, and one write-first variant. Wait after disconnect before reconnecting grew 1 s / 1.5 s / 2 s / 3 s so the dongle's own BLE stack can reset (since v1.8.2: wait for the disconnect event, then 4 s / 5 s / 6 s).
 - If one notify characteristic subscribes and the next one hangs, the following attempt puts the one that worked first and keeps the other in reserve (init subscribes it only if no RX arrives).
 - Every attempt logs its variant, settle, discovery mode, diagnostics on/off and the result. The **winning variant is stored in localStorage** (`obd.bleVariant`) and tried first next time.
 
