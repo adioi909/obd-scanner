@@ -1,6 +1,6 @@
 # OBD Scanner User Manual
 
-**Version 1.8.1**  
+**Version 1.8.2**  
 Field OBD-II scanner for Chrome on Android and a Bluetooth LE ELM327-style dongle.
 
 Live app: https://adioi909.github.io/obd-scanner/  
@@ -9,10 +9,10 @@ In the app, tap **Help** in the header to open this manual.
 
 This manual describes what the app actually does. It does not invent features. Notes about the 2013 Mitsubishi test car come from real sessions, including a v1.6 screen recording on the vehicle.
 
-## New in v1.8.0 and v1.8.1
+## New in v1.8.0 to v1.8.2
 
 - **Backups:** On Logs, **Export all** saves every recording and snapshot to one JSON file. **Import backup** adds only what is missing and never overwrites. Logs also shows whether storage is persistent and how much space is used.
-- **Connect attempts:** Connecting still tries up to 10 times. If it fails, the failure card lists each attempt, with **Copy summary**.
+- **Connect attempts:** Connecting still tries up to 10 times. Between tries the app waits for Bluetooth to report that the link dropped (up to 3 seconds), then pauses 4 to 6 seconds so the dongle can reset. If it fails, the failure card lists each attempt, with **Copy summary**.
 - **Readiness monitors:** The Codes tab shows which emissions monitors are Ready, Not ready or Not supported.
 - **Diagnostic snapshot:** One tap on Codes saves stored, pending and permanent codes, readiness, the freeze frame and a short O2/lambda sample. Export it as JSON or CSV. It will not run while recording.
 - **Calculated metrics:** Live shows Est. MPG, fuel-trim drift and a 0–60 mph timer that arms after 2 seconds stopped. Turn on **Also poll the sensors these need** if your profile lacks those sensors; they are not recorded. Saved drives on Logs show any 0–60 runs.
@@ -95,7 +95,7 @@ To confirm the version, look at the small version label next to the **OBD Scanne
 3. **Close Torque / Car Scanner** (and force-stop them if they work in the background).
 4. Open OBD Scanner. Go to the **Connect** tab.
 5. Tap **Connect dongle**. In the Bluetooth picker, choose the device named **OBDII**. If it is not listed, tap **Show all Bluetooth devices** and look again. Watch the phone for a pairing prompt the first time.
-6. A **Connecting** card appears with an attempt counter (for example "Connecting… attempt 4/10") and a **Cancel** button. The dongle sometimes hangs its first Bluetooth operation, so the app keeps reconnecting with different timing, up to 10 attempts (about 90 seconds). When one variant works, that recipe is remembered and tried first next time.
+6. A **Connecting** card appears with an attempt counter (for example "Connecting… attempt 4/10") and a **Cancel** button. The dongle sometimes hangs its first Bluetooth operation, so the app keeps reconnecting with different timing, up to 10 attempts (about 2 to 3 minutes). When one variant works, that recipe is remembered and tried first next time.
 7. When it is connected, the **Vehicle** card fills in: adapter version, BLE link, protocol, battery (ATRV), VIN, MIL / code count, and how many PIDs the ECU supports.
 8. Go to **Live**, leave the profile on **Quick look**, tap **Start live**. Tiles should start updating. Tap **Record** if you want a log, then **Stop recording** when you are done. The session shows up under **Logs**.
 9. To read codes, go to **Codes**. If you are still recording, stop first (see below). Tap **Read codes**.
@@ -482,7 +482,7 @@ The app requests a Screen Wake Lock while live data is running and releases it w
 
 - Close / force-stop Torque and Car Scanner, including background work.
 - One app at a time on the adapter.
-- If connect fails: toggle Bluetooth off and on, unpair **OBDII** in Android settings if it is stuck, **Forget and re-pick device**, watch for a pairing prompt, try again. The app will spend up to about 90 seconds across 10 attempts.
+- If connect fails: toggle Bluetooth off and on, unpair **OBDII** in Android settings if it is stuck, **Forget and re-pick device**, watch for a pairing prompt, try again. The app will spend about 2 to 3 minutes across 10 attempts (4 minutes at most).
 - Leave **BLE notify** and **BLE write mode** on Auto unless you are chasing a specific failure. Auto already includes the working ffea-then-fff1 recipe and remembers the variant that succeeded.
 - If live data is empty or stuck, turn off Multi-PID requests and Fast response, then Stop live and Start live again (or Re-run init).
 - Do not pull-to-refresh; it is disabled because a reload drops the GATT session.
@@ -496,7 +496,7 @@ The app requests a Screen Wake Lock while live data is running and releases it w
 |---|---|---|
 | "Web Bluetooth isn't available" warning | Wrong browser, or not HTTPS | Use Chrome on Android at the HTTPS app URL. Demo mode still works. |
 | Dongle not in the picker | Name is odd, or another app holds it, or Bluetooth / Nearby permission denied | Show all Bluetooth devices. Force-stop other OBD apps. Allow Bluetooth and Nearby devices. |
-| Connecting hangs or all 10 attempts fail | First GATT operation hung; poisoned link; other app in background; stale pairing | Let it retry (up to ~90 s). Cancel if you need to stop. Toggle Bluetooth, unpair OBDII, Forget and re-pick, watch for a pairing prompt. Copy the Console log. |
+| Connecting hangs or all 10 attempts fail | First GATT operation hung; poisoned link; other app in background; stale pairing | Let it retry (about 2 to 3 minutes). Cancel if you need to stop. Toggle Bluetooth, unpair OBDII, Forget and re-pick, watch for a pairing prompt. Copy the Console log. |
 | Connected but every Live tile stays on -- | Live request not decoding; multi-PID / fast-response issue; wrong notify channel | Stop live, turn off Multi-PID and Fast response, Start live again. Re-run init or reconnect. Check Console live traffic for TIMEOUT or NO DATA. |
 | Tiles show -- briefly after a profile switch | Tiles are reset until the next poll | Wait one poll cycle. This is normal. |
 | Some tiles are N/S | ECU does not advertise that PID | Normal for that vehicle. Build a custom profile without those PIDs, or ignore the grey tiles. |

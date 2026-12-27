@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
-<title>OBD Scanner v1.8.1</title>
+<title>OBD Scanner v1.8.2</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon.svg">
@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">OBD<span>Scanner</span><small class="ver" id="app-ver">v1.8.1</small> <a class="help-link" href="manual.html" target="_blank" rel="noopener">Help</a></div>
+  <div class="brand">OBD<span>Scanner</span><small class="ver" id="app-ver">v1.8.2</small> <a class="help-link" href="manual.html" target="_blank" rel="noopener">Help</a></div>
   <div id="status" class="pill off" role="status">Disconnected</div>
 </header>
 <div id="dirty-banner" class="banner hidden" role="alert">
@@ -43,7 +43,7 @@
     <div id="conn-progress" class="card hidden">
       <h2>Connecting</h2>
       <div id="conn-progress-text" class="mono">Starting…</div>
-      <p class="hint">The dongle sometimes hangs its first Bluetooth operation. The app keeps reconnecting with different timing (up to 10 attempts, about 90 seconds). Cancel stops it.</p>
+      <p class="hint">The dongle sometimes hangs its first Bluetooth operation. The app keeps reconnecting with different timing and pauses between tries (up to 10 attempts, about 2 to 3 minutes). Cancel stops it.</p>
       <button id="btn-cancel-connect" class="btn big danger full">Cancel</button>
     </div>
     <div id="conn-help" class="card warn hidden">

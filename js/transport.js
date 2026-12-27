@@ -187,7 +187,9 @@
     mkVariant('fff1', 3000, false, false),
     mkVariant('ffea', 1500, false, true)
   ];
-  var RECONNECT_WAITS = [1000, 1500, 2000, 3000];
+  // v1.8.2: pause after the disconnect is confirmed (or its wait cap runs out), before the next connect.
+  var RECONNECT_WAITS = [4000, 5000, 6000];
+  var DISCONNECT_WAIT = 3000;
   var VARIANT_KEY = 'obd.bleVariant';
 
   BleTransport.prototype._variantStore = function () {
@@ -249,23 +251,56 @@
     return fixed != null ? fixed : RECONNECT_WAITS[Math.min(n - 1, RECONNECT_WAITS.length - 1)];
   };
 
+  /** v1.8.2: watch gattserverdisconnected on the device, whether or not it came through request(). */
+  BleTransport.prototype._watchDisconnect = function () {
+    var dev = this.device, self = this;
+    if (!dev || this._discWatched === dev) return;
+    this._discWatched = dev;
+    if (typeof dev.addEventListener !== 'function') return;
+    dev.addEventListener('gattserverdisconnected', function () {
+      self._discSeen = true;
+      if (self._discResolve) self._discResolve(true);
+    });
+  };
+
+  /** v1.8.2: drop the link and wait for gattserverdisconnected, up to disconnectWait ms. Resolves { arrived, ms }. */
+  BleTransport.prototype._disconnectAndConfirm = async function () {
+    var self = this, cap = this._opt('disconnectWait', DISCONNECT_WAIT), t0 = Date.now();
+    this._watchDisconnect();
+    var gatt = this.device && this.device.gatt;
+    var already = !!(this._discSeen && gatt && !gatt.connected);
+    var timer = null;
+    var done = new Promise(function (resolve) {
+      self._discResolve = resolve;
+      timer = setTimeout(function () { resolve(false); }, cap);
+    });
+    if (already) this._discResolve(true);
+    try { if (gatt) gatt.disconnect(); } catch (e) { /* ignore */ }
+    var arrived;
+    try { arrived = await (this._cancelP ? Promise.race([done, this._cancelP]) : done); }
+    finally { clearTimeout(timer); this._discResolve = null; }
+    return { arrived: arrived, ms: Date.now() - t0, cap: cap };
+  };
+
   /** v1.8.0: one line per connect attempt for the failure card. */
   function formatAttemptSummary(history) {
     return (history || []).map(function (h) {
       return h.n + '. ' + h.variant + ' | connect ' + (h.connectMs != null ? h.connectMs + 'ms' : '?') +
-        ' | discovery ' + (h.discoveryMs != null ? h.discoveryMs + 'ms' : '?') + ' | ' + (h.ok ? 'OK' : (h.hungOp ? 'HUNG ' + h.hungOp : 'FAILED ' + (h.error || '')));
+        ' | discovery ' + (h.discoveryMs != null ? h.discoveryMs + 'ms' : '?') + ' | ' + (h.ok ? 'OK' : (h.hungOp ? 'HUNG ' + h.hungOp : 'FAILED ' + (h.error || ''))) +
+        (h.disconnect ? ' | disconnect ' + (h.disconnect.arrived ? 'event ' : 'cap ') + h.disconnect.ms + 'ms | pause ' + h.pauseMs + 'ms' : '');
     }).join('\n');
   }
 
   /**
-   * Persistent connect. Keeps reconnecting (up to maxAttempts, default 10, or totalBudget ms, default 90s) with the next
+   * Persistent connect. Keeps reconnecting (up to maxAttempts, default 10, or totalBudget ms, default 240s) with the next
    * variant each time; the first attempt that gets a subscription wins and is remembered. Cancel() aborts it.
    */
   BleTransport.prototype.connect = function () {
     var self = this;
     if (!this.device) return Promise.reject(new Error('No device selected'));
     return this._exclusive(async function () {
-      var max = self._opt('maxAttempts', 10), budget = self._opt('totalBudget', 90000);
+      var max = self._opt('maxAttempts', 10), budget = self._opt('totalBudget', 240000);
+      self._watchDisconnect();
       self._cancelled = false; self._order = null; self._partialHang = null; self._dead = false; self.attempts = [];
       self._cancelP = new Promise(function (resolve, reject) { self._cancelReject = reject; });
       self._cancelP.catch(noop);
@@ -283,12 +318,20 @@
             var wait = self._waitFor(n);
             self.stats.recoveries++;
             self._recovering = true; self._expectDisc = true;
-            self.log('warn', tag + ': disconnect, wait ' + wait + 'ms so the dongle\'s BLE stack can reset, then reconnect');
-            try { if (self.device && self.device.gatt) self.device.gatt.disconnect(); } catch (e) { /* ignore */ }
+            self.log('warn', tag + ': disconnect, wait for the disconnect event (up to ' + self._opt('disconnectWait', DISCONNECT_WAIT) + 'ms), then pause ' + wait + 'ms so the dongle\'s BLE stack can reset, then reconnect');
             self._poisoned = false;
+            var disc = await self._disconnectAndConfirm();
+            if (disc.arrived) self.log('info', tag + ': disconnect event arrived after ' + disc.ms + 'ms');
+            else self.log('warn', tag + ': no disconnect event; wait hit its ' + disc.cap + 'ms cap, continuing');
+            var prev = self.attempts[self.attempts.length - 1];
+            if (prev) { prev.disconnect = { arrived: disc.arrived, ms: disc.ms }; prev.pauseMs = wait; }
+            self.log('info', tag + ': pausing ' + wait + 'ms before reconnecting');
+            self.onStatus('Connecting… attempt ' + (n + 1) + '/' + max + ' (waiting ' + (Math.round(wait / 100) / 10) + 's for the dongle to reset)');
             await self._sleepC(wait);
+            self.onStatus('Connecting… attempt ' + (n + 1) + '/' + max + ' (' + plan.variant.id + ')');
           }
           var ta = Date.now();
+          self._discSeen = false;
           self.log('info', tag + ' variant "' + plan.variant.id + '": order ' + plan.variant.order + ' first, settle ' + (self.opts.postConnectDelay != null ? self.opts.postConnectDelay : plan.settle) + 'ms, discovery ' + (plan.direct ? 'direct getPrimaryService(fff0)' : 'getPrimaryServices()') +
             ', diagnostics ' + (plan.diag ? 'on' : 'off') + (plan.writeFirst ? ', write-first' : '') + ', hang timeout ' + plan.timeout + 'ms');
           var tr = self._trace = { n: n + 1, variant: plan.variant.id, connectMs: null, discoveryMs: null, hungOp: null, firstOpHang: false, realOps: 0, discovered: false };
@@ -359,8 +402,9 @@
       this.log('info', 'GATT already connected; disconnecting and waiting before a clean setup');
       this._expectDisc = true;
       try { this.device.gatt.disconnect(); } catch (e) { /* ignore */ }
-      await this._sleepC(this._waitFor(1));
+      await this._sleepC(this._opt('reconnectWait', 1000));
       this._expectDisc = false;
+      this._discSeen = false;
     }
     this.server = await this._runOp('gatt.connect', function () { return self.device.gatt.connect(); }, { timeout: this._opt('gattTimeout', 15000) });
     var d1 = this.opts.postConnectDelay != null ? this.opts.postConnectDelay : (plan.settle != null ? plan.settle : 400);

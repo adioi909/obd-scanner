@@ -312,7 +312,7 @@ test('v1.5: default variant table varies settle, order, discovery and diagnostic
   assert.ok(plans.some(p => p.writeFirst));
   assert.ok(plans.every(p => p.timeout === 4000), 'hang timeout is ~4s');
   assert.equal(new Set(plans.map(p => p.variant.id)).size, 10, 'all ten variants are distinct');
-  assert.equal(t._waitFor(1), 1000); assert.equal(t._waitFor(2), 1500); assert.equal(t._waitFor(3), 2000); assert.equal(t._waitFor(9), 3000);
+  assert.equal(t._waitFor(1), 4000); assert.equal(t._waitFor(2), 5000); assert.equal(t._waitFor(3), 6000); assert.equal(t._waitFor(9), 6000);
 });
 
 test('v1.5: first 3 connections wedge on the first post-discovery op -> attempt 4 succeeds, never gives up at 3, no concurrent ops', async () => {
